@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">无酷</string>
+    <string name="notification_channel_name">正在播放</string>
+    <string name="notification_channel_description">媒体播放控制与当前歌曲信息</string>
+</resources>

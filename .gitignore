@@ -1,0 +1,49 @@
+# Research scratch and local secrets
+.research/
+.env
+server/.env
+
+# Node
+node_modules/
+npm-debug.log*
+pnpm-debug.log*
+
+# Android / Gradle
+.gradle/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.iml
+.idea/
+
+# Local tooling
+*.log
+*.hprof
+
+# Local scratch and generated deliverables
+tmp/
+dist/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Android / Gradle generated state
+.kotlin/
+android/**/build/
+**/.cxx/
+captures/
+
+# Local signing material
+*.jks
+*.keystore
+*.p12
+keystore.properties
+
+# Local-only verification artifacts (may contain real-account UI or raw evidence)
+docs/evidence/
+docs/screenshots/
+.claude/
+coil3/
+*.class
