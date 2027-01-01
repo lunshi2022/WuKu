@@ -57,10 +57,12 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
     private val checkpointStore = PlaybackCheckpointStore(application)
     private val listeningArchive = ListeningArchive.get(application)
     private val restoredCheckpoint = checkpointStore.load()
+    private val loadedLibrary = store.loadLibrary()
+    private val initialLibrary = sanitizeFavoriteLibrary(loadedLibrary)
     private val _state = MutableStateFlow(
         AppleUiState(
             settings = store.loadSettings(),
-            library = store.loadLibrary(),
+            library = initialLibrary,
             // Hydrate before the first frame so a cold launch already shows the
             // last session's mini player and highlighted row, never an empty home.
             playback = restoredCheckpoint?.toRestoredPlayback() ?: PlaybackUi(),
@@ -144,7 +146,7 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
     /** Closures handed to the playback service so the notification favorite key uses the real sync path. */
     private val notificationFavoriteState: () -> Boolean = {
         val current = _state.value.playback.currentSong
-        current != null && _state.value.library.favorites.any { it.id == current.id }
+        current != null && isFavoriteSong(_state.value.library.favorites, current)
     }
     private val notificationFavoriteToggle: () -> Unit = {
         _state.value.playback.currentSong?.let(::toggleFavorite)
@@ -334,6 +336,7 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        if (initialLibrary != loadedLibrary) store.saveLibrary(initialLibrary)
         PlaybackEqualizer.apply(_state.value.settings)
         _state.value.systemVolume.let { volume ->
             if (volume.audible && !volume.fixed) lastAudibleSystemStep = volume.currentStep
@@ -3355,7 +3358,7 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
     // Local library: favorites, playlists, song actions
     // ------------------------------------------------------------------
 
-    fun isFavorite(song: Song): Boolean = _state.value.library.favorites.any { it.id == song.id }
+    fun isFavorite(song: Song): Boolean = isFavoriteSong(_state.value.library.favorites, song)
 
     /** Looks up and caches the real 「我喜欢」 list id so each like costs one write. */
     private suspend fun resolveLikedListId(forceRefresh: Boolean = false): String {
@@ -3385,17 +3388,23 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun changeFavorite(song: Song, targetLiked: Boolean, fromUndo: Boolean) {
-        if (!canStartFavoriteToggle(song.id, _state.value.favoritePendingIds)) return
+        val songKey = favoriteSongKey(song)
+        if (!canStartFavoriteToggle(songKey, _state.value.favoritePendingIds)) return
         val library = _state.value.library
-        val currentlyLiked = library.favorites.any { it.id == song.id }
+        val currentlyLiked = isFavoriteSong(library.favorites, song)
+        val originalMatches = library.favorites.filter { sameFavoriteSong(it, song) }
         fun favoritesWith(favorites: List<Song>, liked: Boolean): List<Song> =
-            if (liked) listOf(song) + favorites.filterNot { it.id == song.id }
-            else favorites.filterNot { it.id == song.id }
+            if (liked) dedupeFavoriteSongs(listOf(song) + favorites.filterNot { sameFavoriteSong(it, song) })
+            else favorites.filterNot { sameFavoriteSong(it, song) }
+        fun restoredFavorites(favorites: List<Song>): List<Song> {
+            val others = favorites.filterNot { sameFavoriteSong(it, song) }
+            return if (currentlyLiked) dedupeFavoriteSongs(originalMatches + others) else others
+        }
         if (_state.value.account?.authenticated == true) {
             val next = library.copy(favorites = favoritesWith(library.favorites, targetLiked))
             store.saveLibrary(next)
             recordFavoriteLocalWrite(song, targetLiked, pending = true)
-            _state.update { it.copy(library = next, favoritePendingIds = it.favoritePendingIds + song.id) }
+            _state.update { it.copy(library = next, favoritePendingIds = it.favoritePendingIds + songKey) }
             PlaybackSession.refreshNotification()
             viewModelScope.launch {
                 try {
@@ -3403,7 +3412,7 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
                     if (targetLiked) api.cloudAddTrackToPlaylist(likedListId, song)
                     else api.cloudRemoveTrackFromPlaylist(likedListId, song)
                     recordFavoriteLocalWrite(song, targetLiked, pending = false)
-                    _state.update { it.copy(favoritePendingIds = it.favoritePendingIds - song.id) }
+                    _state.update { it.copy(favoritePendingIds = it.favoritePendingIds - songKey) }
                     val message = if (targetLiked) "已同步到酷狗「我喜欢」" else "已从酷狗「我喜欢」移除"
                     if (fromUndo) {
                         showToast(if (targetLiked) "已恢复到酷狗「我喜欢」" else message)
@@ -3416,11 +3425,11 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
                     throw error
                 } catch (error: Exception) {
                     cachedLikedListId = null
-                    if (localFavoriteWrites[song.id]?.pending == true) localFavoriteWrites.remove(song.id)
+                    if (localFavoriteWrites[songKey]?.pending == true) localFavoriteWrites.remove(songKey)
                     val current = _state.value.library
-                    val reverted = current.copy(favorites = favoritesWith(current.favorites, currentlyLiked))
+                    val reverted = current.copy(favorites = restoredFavorites(current.favorites))
                     store.saveLibrary(reverted)
-                    _state.update { it.copy(library = reverted, favoritePendingIds = it.favoritePendingIds - song.id) }
+                    _state.update { it.copy(library = reverted, favoritePendingIds = it.favoritePendingIds - songKey) }
                     PlaybackSession.refreshNotification()
                     if (isSessionExpired(error)) expireAccountSession()
                     else showEvent("红心同步失败：${(error as? ApiException)?.message ?: "请稍后重试"}")
@@ -3444,7 +3453,7 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun recordFavoriteLocalWrite(song: Song, liked: Boolean, pending: Boolean) {
         val now = System.currentTimeMillis()
-        localFavoriteWrites[song.id] = LocalFavoriteWrite(song, liked, now, pending)
+        localFavoriteWrites[favoriteSongKey(song)] = LocalFavoriteWrite(song, liked, now, pending)
         localFavoriteWrites.entries.removeAll { !it.value.pending && now - it.value.atMs > FAVORITE_WRITE_MEMORY_MS }
     }
 
@@ -3467,12 +3476,12 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun applyFavoriteState(songs: List<Song>, favorite: Boolean) {
-        val ids = songs.map { it.id }.toSet()
+        val keys = songs.map(::favoriteSongKey).filter { it.isNotEmpty() }.toSet()
         val library = _state.value.library
         val nextFavorites = if (favorite) {
-            (songs + library.favorites).distinctBy { it.id }
+            dedupeFavoriteSongs(songs + library.favorites)
         } else {
-            library.favorites.filterNot { it.id in ids }
+            library.favorites.filterNot { favoriteSongKey(it) in keys }
         }
         if (nextFavorites == library.favorites) return
         val next = library.copy(favorites = nextFavorites)
@@ -3488,10 +3497,10 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
      * rolling back only the tracks upstream did not confirm.
      */
     fun setFavoriteForSongs(songs: List<Song>, favorite: Boolean) {
-        val unique = songs.distinctBy { it.id }
+        val unique = dedupeFavoriteSongs(songs)
         if (unique.isEmpty()) return
         val favorites = _state.value.library.favorites
-        val targets = unique.filter { song -> favorites.any { it.id == song.id } != favorite }
+        val targets = unique.filter { song -> isFavoriteSong(favorites, song) != favorite }
         if (targets.isEmpty()) {
             showToast(if (favorite) "所选歌曲均已收藏" else "所选歌曲均未收藏")
             return
@@ -3501,8 +3510,8 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
             showToast(if (favorite) "已收藏 ${targets.size} 首" else "已取消收藏 ${targets.size} 首")
             return
         }
-        val ids = targets.map { it.id }.toSet()
-        _state.update { it.copy(favoritePendingIds = it.favoritePendingIds + ids) }
+        val keys = targets.map(::favoriteSongKey).filter { it.isNotEmpty() }.toSet()
+        _state.update { it.copy(favoritePendingIds = it.favoritePendingIds + keys) }
         viewModelScope.launch {
             val done = mutableListOf<Song>()
             var firstError: Exception? = null
@@ -3520,7 +3529,7 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
                         if (firstError == null) firstError = error
                     }
                 }
-                val failed = targets.filter { song -> done.none { it.id == song.id } }
+                val failed = targets.filter { song -> done.none { sameFavoriteSong(it, song) } }
                 if (failed.isNotEmpty()) applyFavoriteState(failed, !favorite)
                 if (done.isNotEmpty()) {
                     showToast(if (favorite) "已同步 ${done.size} 首到酷狗「我喜欢」" else "已从酷狗「我喜欢」移除 ${done.size} 首")
@@ -3532,12 +3541,12 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
                 throw error
             } catch (error: Exception) {
                 cachedLikedListId = null
-                val notDone = targets.filter { song -> done.none { it.id == song.id } }
+                val notDone = targets.filter { song -> done.none { sameFavoriteSong(it, song) } }
                 if (notDone.isNotEmpty()) applyFavoriteState(notDone, !favorite)
                 if (isSessionExpired(error)) expireAccountSession()
                 else showEvent("批量收藏同步失败：${(error as? ApiException)?.message ?: "请稍后重试"}")
             } finally {
-                _state.update { it.copy(favoritePendingIds = it.favoritePendingIds - ids) }
+                _state.update { it.copy(favoritePendingIds = it.favoritePendingIds - keys) }
             }
         }
     }
@@ -4343,14 +4352,14 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
                 var favorites = if (likedId != null) api.accountPlaylistTracks(likedId) else emptyList()
                 val failedFavorites = mutableListOf<Song>()
                 if (!hadOfficialCache) {
-                    val officialIds = favorites.map { it.id }.toHashSet()
+                    val officialKeys = favorites.map(::favoriteSongKey).toHashSet()
                     for (song in _state.value.library.favorites) {
-                        if (song.id in officialIds) continue
+                        if (favoriteSongKey(song) in officialKeys) continue
                         try {
                             if (likedId == null) throw ApiException("账号中未找到「我喜欢」歌单", "LIKED_PLAYLIST_MISSING", 404)
                             api.cloudAddTrackToPlaylist(likedId, song)
                             favorites = listOf(song) + favorites
-                            officialIds += song.id
+                            officialKeys += favoriteSongKey(song)
                             uploadedFavorites++
                         } catch (_: Exception) {
                             failedFavorites += song
@@ -5199,15 +5208,20 @@ internal fun mergeSyncedFavorites(
     syncStartedAt: Long,
     now: Long,
 ): List<Song> {
-    val merged = cloudFavorites.distinctBy { it.id }.toMutableList()
+    val merged = dedupeFavoriteSongs(cloudFavorites).toMutableList()
     val guarding = localWrites.filter { write ->
         write.pending || write.atMs >= syncStartedAt || now - write.atMs < FAVORITE_SYNC_SETTLE_MS
     }
     for (write in guarding.sortedByDescending { it.atMs }) {
         if (write.liked) {
-            if (merged.none { it.id == write.song.id }) merged.add(0, write.song)
+            val existingIndex = merged.indexOfFirst { sameFavoriteSong(it, write.song) }
+            if (existingIndex < 0) {
+                merged.add(0, write.song)
+            } else {
+                merged[existingIndex] = preferFavoriteEntry(merged[existingIndex], write.song)
+            }
         } else {
-            merged.removeAll { it.id == write.song.id }
+            merged.removeAll { sameFavoriteSong(it, write.song) }
         }
     }
     return merged

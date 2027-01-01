@@ -59,8 +59,8 @@ internal fun SongMenuButton(
 ) {
     val colors = LocalAppleColors.current
     var expanded by remember { mutableStateOf(false) }
-    val isFavorite = state.library.favorites.any { it.id == song.id }
-    val favoritePending = song.id in state.favoritePendingIds
+    val isFavorite = isFavoriteSong(state.library.favorites, song)
+    val favoritePending = favoriteSongKey(song) in state.favoritePendingIds
     val isCurrent = state.playback.currentSong?.id == song.id
     val sourcePlaylist = fromPlaylistId?.let { id -> state.library.playlists.firstOrNull { it.id == id } }
     val canReorder = sourcePlaylist != null

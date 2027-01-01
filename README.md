@@ -4,7 +4,7 @@
 >
 > **开发者：论世先生**
 
-[![Version](https://img.shields.io/badge/version-2.8.0-blue.svg)](https://github.com/lunshi2022/WuKu/releases)
+[![Version](https://img.shields.io/badge/version-2.8.1-blue.svg)](https://github.com/lunshi2022/WuKu/releases)
 [![Android](https://img.shields.io/badge/Android-14%2B-3DDC84.svg)](https://developer.android.com)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -15,7 +15,7 @@
 ## 下载与安装
 
 - 最新版本请前往 [GitHub Releases](https://github.com/lunshi2022/WuKu/releases) 下载 APK。
-- 当前基线：`versionName 2.8.0` / `versionCode 11`，最低 Android 14（API 34），Debug 签名；Release APK `wuku-2.8.0.apk` 63,221,309 bytes，SHA-256 `671cc843c5f078df1e872750073ee5e93a33d8f9105105952a1b19c39347e639`。
+- 当前基线：`versionName 2.8.1` / `versionCode 12`，最低 Android 14（API 34），Debug 签名；Release APK `wuku-2.8.1.apk` 60,773,495 bytes，SHA-256 `cf86a0abd7187e7f8f32b0eb51603ef260481603e38d2398cfc3e6048dc6069e`。
 - 首次安装需在系统设置中允许浏览器或文件管理器「安装未知应用」；覆盖安装需使用同一签名。
 - 应用内部包名保留 `com.cleartune.music`，用于兼容已有安装与本地数据（资料库、播放检查点、设置）的升级迁移。
 
@@ -64,12 +64,12 @@ cd android
 
 ```json
 {
-  "versionCode": 11,
-  "versionName": "2.8.0",
-  "apkUrl": "https://github.com/lunshi2022/WuKu/releases/download/v2.8.0/wuku-2.8.0.apk",
-  "sizeBytes": 0,
-  "sha256": "",
-  "releasePageUrl": "https://github.com/lunshi2022/WuKu/releases/tag/v2.8.0",
+  "versionCode": 12,
+  "versionName": "2.8.1",
+  "apkUrl": "https://github.com/lunshi2022/WuKu/releases/download/v2.8.1/wuku-2.8.1.apk",
+  "sizeBytes": 60773495,
+  "sha256": "cf86a0abd7187e7f8f32b0eb51603ef260481603e38d2398cfc3e6048dc6069e",
+  "releasePageUrl": "https://github.com/lunshi2022/WuKu/releases/tag/v2.8.1",
   "releaseNotes": ["更新说明一", "更新说明二"]
 }
 ```
@@ -87,7 +87,7 @@ cd android
 
 ## 更新日志
 
-见 [CHANGELOG.md](CHANGELOG.md)。当前版本 **v2.8.0**：应用更名为「无酷」、开发者署名论世先生、新增应用内检查更新与安装、完善近期均衡器 / 歌词 / 评论 / 通知栏等能力。
+见 [CHANGELOG.md](CHANGELOG.md)。当前版本 **v2.8.1**：全新桌面图标与暖色启动页、详情多选改版、本机常听点播与收藏，并修复喜爱歌曲重复条目与红心状态不一致问题。
 
 ## 许可
 

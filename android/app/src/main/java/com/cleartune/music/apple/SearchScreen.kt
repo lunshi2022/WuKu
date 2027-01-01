@@ -756,7 +756,7 @@ private fun SearchSongItem(
         song = song,
         isCurrent = state.playback.currentSong?.id == song.id,
         isPlaying = state.playback.isPlaying && state.playback.currentSong?.id == song.id,
-        isFavorite = state.library.favorites.any { it.id == song.id },
+        isFavorite = isFavoriteSong(state.library.favorites, song),
         onFavorite = { vm.toggleFavorite(song) },
         onClick = {
             vm.rememberCurrentSearch()

@@ -1,17 +1,17 @@
 {
-  "versionCode": 11,
-  "versionName": "2.8.0",
-  "apkUrl": "https://github.com/lunshi2022/WuKu/releases/download/v2.8.0/wuku-2.8.0.apk",
-  "sizeBytes": 63221309,
-  "sha256": "671cc843c5f078df1e872750073ee5e93a33d8f9105105952a1b19c39347e639",
-  "releasePageUrl": "https://github.com/lunshi2022/WuKu/releases/tag/v2.8.0",
+  "versionCode": 12,
+  "versionName": "2.8.1",
+  "apkUrl": "https://github.com/lunshi2022/WuKu/releases/download/v2.8.1/wuku-2.8.1.apk",
+  "sizeBytes": 60773495,
+  "sha256": "cf86a0abd7187e7f8f32b0eb51603ef260481603e38d2398cfc3e6048dc6069e",
+  "releasePageUrl": "https://github.com/lunshi2022/WuKu/releases/tag/v2.8.1",
   "publishedAt": "2027-01-01",
   "releaseNotes": [
-    "应用更名为「无酷」，开发者：论世先生。",
-    "新增应用内检查更新：自动检查 GitHub Releases，展示版本说明、下载进度与安装入口。",
-    "直连失败时自动尝试公开 GitHub 镜像，支持分段下载与断点续传。",
-    "下载完成后校验文件大小与 SHA-256，调起系统安装器并引导安装权限。",
-    "新增十段均衡器、官方歌词翻译、评论只读浏览、通知栏媒体控制与本地增强。",
-    "冷启动恢复保持暂停态，优化封面加载与长列表体验。"
+    "全新桌面图标「无环暖流」与暖色启动页，按日推就绪事件退出。",
+    "详情多选改版为单行紧凑胶囊，批量收藏支持收藏与取消收藏切换。",
+    "主页 / 浏览子源独立容错与整页骨架；每日推荐收藏对齐官方命名。",
+    "本机常听支持点播与收藏；修复喜爱歌曲重复条目与红心状态不一致。",
+    "播放页状态图标接入 Mochi 动效，统一玻璃质感与迷你播放条。",
+    "稳定性修复：收藏云同步、封面补齐与页面恢复优化。"
   ]
 }

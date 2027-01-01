@@ -209,7 +209,7 @@ internal fun NowPlayingScreenNext(
     val wideLayout = isWidePlayerLayout(configuration.screenWidthDp, configuration.screenHeightDp)
     val compactWide = wideLayout && configuration.screenHeightDp < 560
     val lyricAppearance = lyricAppearanceFor(state.settings)
-    val favoritePending = song.id in state.favoritePendingIds
+    val favoritePending = favoriteSongKey(song) in state.favoritePendingIds
     val actualQuality = resolvedQualityLabel(
         playback.resolvedQuality?.takeIf { playback.resolvedQualitySongHash == song.hash },
     )
@@ -593,7 +593,7 @@ private fun PortraitMeloXStage(
     onConsoleHeight: (Int) -> Unit,
 ) {
     val playback = state.playback
-    val isFavorite = state.library.favorites.any { it.id == song.id }
+    val isFavorite = isFavoriteSong(state.library.favorites, song)
     Box(modifier = Modifier.fillMaxSize()) {
         if (pageProgress < 0.999f) {
             MeloXArtworkPage(
@@ -956,7 +956,7 @@ private fun MeloXLyricsPage(
     modifier: Modifier = Modifier,
 ) {
     val playback = state.playback
-    val isFavorite = state.library.favorites.any { it.id == song.id }
+    val isFavorite = isFavoriteSong(state.library.favorites, song)
     val colors = LocalAppleColors.current
     val lyricOffsetMs = state.settings.lyricOffsetMs
     val lyricClock = remember(clock, lyricOffsetMs) {
@@ -1120,7 +1120,7 @@ private fun WideMeloXStage(
     onClose: () -> Unit,
 ) {
     val playback = state.playback
-    val isFavorite = state.library.favorites.any { it.id == song.id }
+    val isFavorite = isFavoriteSong(state.library.favorites, song)
     val colors = LocalAppleColors.current
     val controlsHeight = if (compact) MeloXCompactControlsHeight else MeloXControlsHeight
     val tickerAlpha = (1f - pageProgress).coerceIn(0f, 1f)

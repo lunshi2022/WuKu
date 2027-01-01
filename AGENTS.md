@@ -7,7 +7,7 @@
 - **产品**：无酷 (WuKu)，开发者论世先生；非官方酷狗Android客户端；Kotlin+Compose+Media3。暖色Fluid+玻璃底栏/迷你。
 - **位置**：`E:\AI`；GitHub `lunshi2022/WuKu`；`android/` 客户端；`server/` 仅历史Node对照/vendored KuGouMusicApi，**App不依赖/不访问/不打包**；`dist/` 交付APK；`docs/` 开发文档(本地证据/截图不入库)；`tmp/` 草稿非交付。
 - **现行链路**：`Android → AppleApi → EmbeddedBackend（进程内函数调用）→ OkHttp 直连酷狗上游`，无外置网关/监听端口。模块：`:app` + `:core:model` + `:core:designsystem` + `:core:data`。
-- **身份/基线**：包名 `com.cleartune.music`（兼容升级）；versionName 2.8.0 / code 11；minSdk 34 / target 36 / compile 37.2；Compose、Media3 1.8.0、Kotlin 2.4.21。**2027-01-01 debug**：`dist/wuku-2.8.0.apk` 63,221,309 bytes，SHA-256 `671cc843c5f078df1e872750073ee5e93a33d8f9105105952a1b19c39347e639`；54套件293项全过。
+- **身份/基线**：包名 `com.cleartune.music`（兼容升级）；versionName 2.8.1 / code 12；minSdk 34 / target 36 / compile 37.2；Compose、Media3 1.8.0、Kotlin 2.4.21。**2027-01-01 debug**：`dist/wuku-2.8.1.apk` 60,773,495 bytes，SHA-256 `cf86a0abd7187e7f8f32b0eb51603ef260481603e38d2398cfc3e6048dc6069e`；60套件331项全过。
 - **验证边界**：实测仅模拟器；未测真机/低端/耗电/签名/音质异常/VIP写；v6成功分支未验；更新已模拟器实测检查/镜像下载/校验/授权/安装器；真机/ROM待验。
 
 ## 2. 不可退让的原则
@@ -57,7 +57,7 @@ $adb='D:\android-toolchain\sdk\platform-tools\adb.exe'
 & $adb -s emulator-5554 shell am start -W -n com.cleartune.music/.MainActivity
 ```
 
-- Gradle 产物 `app/build/outputs/apk/debug/app-debug.apk`，交付复制到 `dist/wuku-2.8.0.apk` / `dist/wuku-debug.apk` 重算 SHA 并同步 `update/version.json`。其余见归档§4；Node 测试非App。调试/测试勿写真实凭证到docs/logs。
+- Gradle 产物 `app/build/outputs/apk/debug/app-debug.apk`，交付复制到 `dist/wuku-2.8.1.apk` / `dist/wuku-debug.apk` 重算 SHA 并同步 `update/version.json`。其余见归档§4；Node 测试非App。调试/测试勿写真实凭证到docs/logs。
 
 ## 5. 当前验证与维护备忘 v280
 

@@ -962,6 +962,17 @@ private data class ChangelogEntry(val version: String, val date: String, val hig
 
 private val WUKU_CHANGELOG = listOf(
     ChangelogEntry(
+        version = "2.8.1",
+        date = "2027-01",
+        highlights = listOf(
+            "全新桌面图标与暖色启动页，品牌层按日推就绪事件退出。",
+            "详情多选改版为单行紧凑胶囊，批量收藏支持收藏与取消收藏切换。",
+            "主页 / 浏览子源独立容错与整页骨架；每日推荐收藏对齐官方命名。",
+            "本机常听支持点播与收藏；修复喜爱歌曲重复条目与红心状态不一致。",
+            "播放页状态图标接入 Mochi 动效，统一玻璃质感与迷你播放条。",
+        ),
+    ),
+    ChangelogEntry(
         version = "2.8.0",
         date = "2027-01",
         highlights = listOf(

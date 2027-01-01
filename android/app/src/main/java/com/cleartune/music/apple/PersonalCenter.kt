@@ -496,7 +496,7 @@ private fun OfficialTopSongsCard(ranking: OfficialRanking, state: AppleUiState, 
             OfficialSongLine(
                 rank = index + 1,
                 entry = item,
-                isFavorite = state.library.favorites.any { it.id == item.song.id },
+                isFavorite = isFavoriteSong(state.library.favorites, item.song),
                 onClick = { vm.playQueue(ranking.songs.map { it.song }, index, "酷狗累计听歌榜") },
                 onFavoriteToggle = { vm.toggleFavorite(item.song) },
             )
@@ -843,9 +843,7 @@ private fun LocalTopSongsCard(
         Spacer(Modifier.height(8.dp))
         songs.forEachIndexed { index, stat ->
             val favoriteSong = localArchiveFavoriteSong(stat, librarySongs)
-            val isFavorite = favorites.any {
-                it.id == favoriteSong.id || (stat.hash.isNotBlank() && it.hash.equals(stat.hash, ignoreCase = true))
-            }
+            val isFavorite = isFavoriteSong(favorites, favoriteSong)
             LocalSongLine(
                 rank = index + 1,
                 stat = stat,
@@ -1136,7 +1134,6 @@ private fun OfficialRankingView(state: AppleUiState, vm: AppleViewModel) {
     val all = personal.official?.allTime
     val songs = all?.songs.orEmpty()
     val entries = remember(songs) { songs.map { it.song } }
-    val favoriteIds = remember(state.library.favorites) { state.library.favorites.map { it.id }.toSet() }
     CtCompactPageScaffold(
         title = OFFICIAL_RANKING_QUEUE_TITLE,
         modifier = Modifier.fillMaxSize(),
@@ -1182,7 +1179,7 @@ private fun OfficialRankingView(state: AppleUiState, vm: AppleViewModel) {
                         OfficialSongLine(
                             rank = index + 1,
                             entry = entry,
-                            isFavorite = favoriteIds.contains(entry.song.id),
+                            isFavorite = isFavoriteSong(state.library.favorites, entry.song),
                             onClick = { vm.playCollectedPlaylist(OFFICIAL_RANKING_QUEUE_TITLE, entries, index) },
                             onFavoriteToggle = { vm.toggleFavorite(entry.song) },
                         )

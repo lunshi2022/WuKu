@@ -104,9 +104,9 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
     }
     val selectedSongs = songs.filter { it.id in selectedSongIds }
     val allSongsSelected = songs.isNotEmpty() && selectedSongs.size == songs.size
-    val allSelectedFavorite = selectedSongs.isNotEmpty() && selectedSongs.all { song -> library.favorites.any { it.id == song.id } }
+    val allSelectedFavorite = selectedSongs.isNotEmpty() && selectedSongs.all { song -> isFavoriteSong(library.favorites, song) }
     val favoritePlan = selectionFavoritePlan(selectedSongs.size, allSelectedFavorite)
-    val favoritePending = selectedSongs.any { it.id in state.favoritePendingIds }
+    val favoritePending = selectedSongs.any { favoriteSongKey(it) in state.favoritePendingIds }
     val selectionPlaylist = if (route is DetailRoute.Local && route.kind == LocalKind.PLAYLIST) localMeta else null
     val canBatchRemove = selectionPlaylist != null &&
         (selectionPlaylist.remoteListId == null || state.account?.authenticated == true)
@@ -538,7 +538,7 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
                                     song = song,
                                     isCurrent = isCurrent,
                                     isPlaying = state.playback.isPlaying && isCurrent,
-                                    isFavorite = library.favorites.any { it.id == song.id },
+                                    isFavorite = isFavoriteSong(library.favorites, song),
                                     onFavorite = null,
                                     onClick = {
                                         if (selected) selectedSongIds.remove(song.id) else selectedSongIds.add(song.id)
@@ -554,7 +554,7 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
                                     song = song,
                                     isCurrent = isCurrent,
                                     isPlaying = state.playback.isPlaying && isCurrent,
-                                    isFavorite = library.favorites.any { it.id == song.id },
+                                    isFavorite = isFavoriteSong(library.favorites, song),
                                     onFavorite = { vm.toggleFavorite(song) },
                                     onClick = { vm.playQueue(songs, index, visual.title) },
                                     more = {
