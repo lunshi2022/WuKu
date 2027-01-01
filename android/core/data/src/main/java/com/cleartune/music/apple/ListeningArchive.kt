@@ -46,6 +46,9 @@ data class LocalArchiveSummary(
     val todayMs: Long = 0L,
     val weekMs: Long = 0L,
     val monthMs: Long = 0L,
+    val todayPlays: Int = 0,
+    val weekPlays: Int = 0,
+    val monthPlays: Int = 0,
     val totalPlays: Int = 0,
     val activeDays: Int = 0,
     val topSongs: List<LocalSongStat> = emptyList(),
@@ -154,6 +157,18 @@ class ListeningArchive private constructor(context: Context) {
         ListeningArchiveEvents.revision.value += 1L
     }
 
+    /** Persists a resolved public HTTPS cover onto rows that still have none. */
+    fun updateCover(songKey: String, coverUrl: String) {
+        if (songKey.isBlank() || !coverUrl.startsWith("https://")) return
+        runCatching {
+            helper.writableDatabase.execSQL(
+                "UPDATE plays SET cover_url = ? WHERE song_key = ? " +
+                    "AND (cover_url IS NULL OR cover_url = '' OR cover_url NOT LIKE 'http%')",
+                arrayOf(coverUrl, songKey),
+            )
+        }
+    }
+
     companion object {
         @Volatile private var instance: ListeningArchive? = null
         fun get(context: Context): ListeningArchive =
@@ -183,6 +198,9 @@ object LocalListeningAggregator {
         var todayMs = 0L
         var weekMs = 0L
         var monthMs = 0L
+        var todayPlays = 0
+        var weekPlays = 0
+        var monthPlays = 0
         var totalPlays = 0
         val activeDays = HashSet<LocalDate>()
         val songs = LinkedHashMap<String, SongAccumulator>()
@@ -198,7 +216,12 @@ object LocalListeningAggregator {
             if (row.playedAt >= weekStart) weekMs += ms
             if (row.playedAt >= monthStart) monthMs += ms
             val qualified = isQualifiedPlay(row.playedMs, row.durationMs)
-            if (qualified) totalPlays++
+            if (qualified) {
+                totalPlays++
+                if (row.playedAt >= todayStart) todayPlays++
+                if (row.playedAt >= weekStart) weekPlays++
+                if (row.playedAt >= monthStart) monthPlays++
+            }
             val key = row.songKey.ifBlank { row.title }
             val cleaned = SongDisplayText.clean(row.title, row.artist)
             val acc = songs.getOrPut(key) { SongAccumulator(row.songKey, cleaned.title.ifBlank { "未知歌曲" }, cleaned.artist.ifBlank { "未知歌手" }) }
@@ -217,9 +240,14 @@ object LocalListeningAggregator {
             todayMs = todayMs,
             weekMs = weekMs,
             monthMs = monthMs,
+            todayPlays = todayPlays,
+            weekPlays = weekPlays,
+            monthPlays = monthPlays,
             totalPlays = totalPlays,
             activeDays = activeDays.size,
-            topSongs = songs.values.sortedWith(compareByDescending<SongAccumulator> { it.playedMs }.thenByDescending { it.playCount }).take(6).map {
+            topSongs = songs.values.sortedWith(
+                compareByDescending<SongAccumulator> { it.playCount }.thenByDescending { it.playedMs },
+            ).take(6).map {
                 LocalSongStat(
                     it.songKey,
                     it.title,

@@ -102,4 +102,95 @@ class CommentResourceLookupTest {
         assertFalse(CommentResourceLookup.isValidId("  "))
         assertFalse(CommentResourceLookup.isValidId("0"))
     }
+
+    @Test
+    fun parsesAlbumAndMixIdsForCloudTrackIdentity() {
+        val body = JSONObject().put(
+            "data",
+            JSONArray()
+                .put(JSONObject().put("hash", "other").put("album_id", 1).put("album_audio_id", 2))
+                .put(
+                    JSONObject()
+                        .put("hash", hash.uppercase())
+                        .put("album_id", "557711")
+                        .put("album_audio_id", 987654321),
+                ),
+        )
+        val identity = CommentResourceLookup.parseTrackIdentity(body, hash)
+        assertNotNull(identity)
+        assertEquals(557711L, identity!!.albumId)
+        assertEquals(987654321L, identity.audioId)
+        assertTrue(identity.isComplete)
+    }
+
+    @Test
+    fun trackIdentityRejectsRowsMissingEitherPositiveId() {
+        val missingAlbum = JSONObject().put(
+            "data",
+            JSONArray().put(JSONObject().put("hash", hash).put("album_audio_id", 123)),
+        )
+        assertNull(CommentResourceLookup.parseTrackIdentity(missingAlbum, hash))
+        val zeroAlbum = JSONObject().put(
+            "data",
+            JSONArray().put(JSONObject().put("hash", hash).put("album_id", "0").put("album_audio_id", 123)),
+        )
+        assertNull(CommentResourceLookup.parseTrackIdentity(zeroAlbum, hash))
+        val nested = JSONObject().put(
+            "data",
+            JSONArray().put(
+                JSONObject().put("hash", hash).put(
+                    "info",
+                    JSONObject().put("album_id", 88).put("album_audio_id", 99),
+                ),
+            ),
+        )
+        val identity = CommentResourceLookup.parseTrackIdentity(nested, hash)
+        assertNotNull(identity)
+        assertEquals(88L, identity!!.albumId)
+        assertEquals(99L, identity.audioId)
+    }
+
+    @Test
+    fun partialPrivilegeFieldsKeepReturnedMixIdWhenAlbumMissing() {
+        val body = JSONObject().put(
+            "data",
+            JSONArray().put(JSONObject().put("hash", hash).put("album_id", 0).put("album_audio_id", 576303815)),
+        )
+        assertNull(CommentResourceLookup.parseTrackIdentity(body, hash))
+        val fields = CommentResourceLookup.parseTrackIdentityFields(body, hash)
+        assertNotNull(fields)
+        assertEquals(0L, fields!!.albumId)
+        assertEquals(576303815L, fields.audioId)
+        assertFalse(fields.isComplete)
+    }
+
+    @Test
+    fun parsesKrmAudioBaseAndAudioInfoRow() {
+        val body = JSONObject().put(
+            "status",
+            1,
+        ).put(
+            "data",
+            JSONArray().put(
+                JSONObject()
+                    .put(
+                        "base",
+                        JSONObject()
+                            .put("audio_id", "467836424")
+                            .put("album_audio_id", "765336415")
+                            .put("album_id", "151053323")
+                            .put("audio_name", "轻涟 La vaguelette")
+                            .put("author_name", "HOYO-MiX"),
+                    )
+                    .put("audio_info", JSONObject().put("hash", "1339E935B4787A37BCD40B4C9C748AD2"))
+                    .put("album_info", JSONObject().put("album_name", "轻涟")),
+            ),
+        )
+        val identity = CommentResourceLookup.parseKrmAudioIdentity(body)
+        assertNotNull(identity)
+        assertEquals(765336415L, identity!!.audioId)
+        assertEquals(151053323L, identity.albumId)
+        assertEquals("1339E935B4787A37BCD40B4C9C748AD2", identity.hash)
+        assertTrue(identity.isComplete)
+    }
 }

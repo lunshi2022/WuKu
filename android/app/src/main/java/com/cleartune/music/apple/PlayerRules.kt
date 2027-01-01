@@ -48,8 +48,12 @@ internal fun formatCacheBytes(bytes: Long): String {
     if (kb < 1024.0) return String.format(java.util.Locale.US, "%.0f KB", kb)
     val mb = kb / 1024.0
     if (mb < 1024.0) return String.format(java.util.Locale.US, "%.1f MB", mb)
-    return String.format(java.util.Locale.US, "%.2f GB", mb / 1024.0)
+    return String.format(java.util.Locale.US, "%.1f GB", mb / 1024.0)
 }
+
+/** Used / limit reading for the cover-cache card, e.g. "159.8 MB / 160.0 MB". */
+internal fun formatCacheUsage(usedBytes: Long, maxBytes: Long): String =
+    "${formatCacheBytes(usedBytes)} / ${formatCacheBytes(maxBytes)}"
 
 internal data class LyricAppearance(
     val scale: Float = 1f,

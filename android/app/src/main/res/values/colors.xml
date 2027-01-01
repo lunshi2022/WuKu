@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Cold-start brand colours. splash_background matches the warm cream-peach
+      corner of ic_launcher_background.png (#FFE9D5) so the Android 12+ system
+      splash, the Compose brand overlay and the warm Fluid home all hand off
+      without a colour jump. It replaces the legacy navy #090D1B.
+    -->
+    <color name="splash_background">#FFE9D5</color>
+    <color name="splash_wash_top">#FFF4E9</color>
+    <color name="splash_wash_bottom">#FFE0CC</color>
+    <color name="splash_glow">#FFFFC5AA</color>
+    <color name="splash_ink">#FF3B2A22</color>
+</resources>

@@ -31,7 +31,9 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -56,7 +58,7 @@ import com.cleartune.music.designsystem.liquidBackdropSource
 import com.cleartune.music.designsystem.rememberLiquidBackdrop
 
 @Composable
-fun ClearTuneAppleRoot(vm: AppleViewModel) {
+fun ClearTuneAppleRoot(vm: AppleViewModel, brandSplash: Boolean = false) {
     val state by vm.state.collectAsStateWithLifecycle()
     val systemDark = isSystemInDarkTheme()
     val systemAnimationScale = rememberSystemAnimationScale()
@@ -67,6 +69,17 @@ fun ClearTuneAppleRoot(vm: AppleViewModel) {
         AppleAppearance.FLUID -> false
         AppleAppearance.SYSTEM -> systemDark
     }
+    // Cold-start brand overlay: only for a fresh task launch, never replayed
+    // on Activity recreation or returning from the background, and skipped
+    // entirely when the system asks for no animations.
+    var brandSplashFinished by rememberSaveable { mutableStateOf(false) }
+    val showBrandSplash = BrandSplashPolicy.shouldShow(
+        freshLaunch = brandSplash && !brandSplashFinished,
+        animationsOn = systemAnimationScale > 0f,
+    )
+    // The home is usable once the daily feed settled (data or error); the
+    // splash waits on this instead of a fixed timer.
+    val homeReady = !state.dailyLoading
     val view = LocalView.current
     SideEffect {
         if (!view.isInEditMode) {
@@ -333,6 +346,12 @@ fun ClearTuneAppleRoot(vm: AppleViewModel) {
                         PersonalCenterOverlay(state, vm)
                     }
                     AppleOverlays(state = state, vm = vm)
+                    if (showBrandSplash) {
+                        CtBrandSplash(
+                            homeReady = homeReady,
+                            onFinished = { brandSplashFinished = true },
+                        )
+                    }
                 }
                 }
             }

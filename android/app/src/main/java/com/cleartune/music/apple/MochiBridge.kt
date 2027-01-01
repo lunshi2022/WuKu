@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import android.os.SystemClock
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.unit.dp
@@ -98,26 +99,47 @@ internal fun rememberMochiColorScheme(colors: AppleColors): MochiColorScheme = r
 /**
  * Bridges WuKu's [AppleToast] state onto Mochi's window-level toast host
  * (top capsule, in-place morph when replaced, hold to pause, swipe-up dismiss,
- * undo ring). The ViewModel stays the single source of truth for durations and
- * undo actions; Mochi only renders and reports taps.
+ * undo ring). Mochi owns the on-screen countdown and dismissal so the ring
+ * always reaches its end; the ViewModel only publishes the toast and the undo
+ * action, and is told when a re-created bridge finds the toast expired.
  */
 @Composable
-internal fun MochiToastBridge(toast: AppleToast?, onAction: () -> Unit) {
+internal fun MochiToastBridge(toast: AppleToast?, onAction: () -> Unit, onExpired: () -> Unit) {
     val state = rememberMochiToastState()
     val currentOnAction by rememberUpdatedState(onAction)
+    val currentOnExpired by rememberUpdatedState(onExpired)
+    val shownIds = remember { mutableSetOf<Long>() }
     LaunchedEffect(toast?.id) {
         val t = toast
         when {
             t == null -> state.dismiss()
-            !t.actionLabel.isNullOrBlank() -> state.showUndo(
-                title = t.title,
-                actionLabel = t.actionLabel!!,
-                durationMillis = t.durationMillis,
-            ) { currentOnAction() }
-            else -> state.show(title = t.title, durationMillis = t.durationMillis)
+            else -> {
+                val firstShow = shownIds.add(t.id)
+                val remaining = remainingToastMillis(t, SystemClock.elapsedRealtime(), firstShow)
+                if (remaining <= 0L) {
+                    state.dismiss()
+                    currentOnExpired()
+                } else if (!t.actionLabel.isNullOrBlank()) {
+                    state.showUndo(
+                        title = t.title,
+                        actionLabel = t.actionLabel!!,
+                        durationMillis = remaining,
+                    ) { currentOnAction() }
+                } else {
+                    state.show(title = t.title, durationMillis = remaining)
+                }
+            }
         }
     }
     MochiToastHost(state = state)
+}
+
+/** Full duration on first display; remaining time when a rebuilt bridge resumes an existing toast. */
+internal fun remainingToastMillis(toast: AppleToast, nowElapsedMs: Long, firstShow: Boolean): Long {
+    val duration = toast.durationMillis.coerceAtLeast(0L)
+    if (firstShow || toast.createdAtMs <= 0L) return duration
+    val elapsed = (nowElapsedMs - toast.createdAtMs).coerceAtLeast(0L)
+    return (duration - elapsed).coerceAtLeast(0L)
 }
 
 /**
@@ -145,14 +167,33 @@ internal fun <T> MochiSegmented(
             MochiSegmentedDefaults.behavior()
         }
     }
-    // Mochi's own iOS look: opaque neutral track, bright thumb, both labels in
-    // onSurface with weight carrying selection (no accent / grey text split).
+    // iOS-like neutral track with a clearly raised bright thumb. In dark mode
+    // Mochi's default track (onSurface 24% over the container) ended up lighter
+    // than the default surfaceBright thumb, inverting the selected state, so
+    // both modes derive an explicit track/thumb contrast from the warm scheme.
+    val scheme = ui.feice.mochi.theme.MochiTheme.colorScheme
+    val colors = if (scheme.isDark) {
+        MochiSegmentedDefaults.colors(
+            track = mixColors(scheme.surfaceContainer, scheme.onSurface, 0.08f),
+            thumb = mixColors(scheme.surfaceContainer, Color.White, 0.34f),
+            selectedContent = Color.White,
+            content = scheme.onSurface.copy(alpha = 0.72f),
+        )
+    } else {
+        MochiSegmentedDefaults.colors(
+            track = mixColors(scheme.surfaceContainer, scheme.onSurface, 0.10f),
+            thumb = Color.White,
+            selectedContent = scheme.onSurface,
+            content = scheme.onSurface.copy(alpha = 0.62f),
+        )
+    }
     MochiSegmentedControl(
         selectedIndex = selectedIndex,
         onSelect = { index -> options.getOrNull(index)?.let { onSelect(it.first) } },
         items = items,
         modifier = modifier,
         enabled = enabled,
+        colors = colors,
         behavior = behavior,
     )
 }

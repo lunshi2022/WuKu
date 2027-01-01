@@ -9,6 +9,7 @@ import coil3.disk.directory
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import com.cleartune.music.apple.ArtworkCacheManager
 import com.cleartune.music.apple.KugouArtworkSizeInterceptor
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -24,6 +25,11 @@ import java.util.concurrent.TimeUnit
  * never requested through this loader.
  */
 class ClearTuneApplication : Application(), SingletonImageLoader.Factory {
+    override fun onCreate() {
+        super.onCreate()
+        ArtworkCacheManager.cleanupLegacyAsync(this)
+    }
+
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         val imageClient = OkHttpClient.Builder()
             .connectTimeout(8, TimeUnit.SECONDS)

@@ -2,6 +2,12 @@ package com.cleartune.music.apple
 
 import ui.feice.mochi.shape.MochiRoundedRectangle
 import com.cleartune.music.designsystem.CtExpandableText
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,17 +47,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cleartune.music.data.Song
-import ui.feice.mochi.basic.MochiButton
-import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.effect.scroll.mochiScrollIndicator
 import ui.feice.mochi.list.mochiListSection
 import ui.feice.mochi.list.rows
@@ -62,7 +66,6 @@ import kotlinx.coroutines.flow.firstOrNull
 private data class DetailVisual(
     val title: String,
     val subtitle: String,
-    val description: String,
     val coverUrl: String,
     val icon: String,
     val gradient: List<Color>,
@@ -102,6 +105,8 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
     val selectedSongs = songs.filter { it.id in selectedSongIds }
     val allSongsSelected = songs.isNotEmpty() && selectedSongs.size == songs.size
     val allSelectedFavorite = selectedSongs.isNotEmpty() && selectedSongs.all { song -> library.favorites.any { it.id == song.id } }
+    val favoritePlan = selectionFavoritePlan(selectedSongs.size, allSelectedFavorite)
+    val favoritePending = selectedSongs.any { it.id in state.favoritePendingIds }
     val selectionPlaylist = if (route is DetailRoute.Local && route.kind == LocalKind.PLAYLIST) localMeta else null
     val canBatchRemove = selectionPlaylist != null &&
         (selectionPlaylist.remoteListId == null || state.account?.authenticated == true)
@@ -113,7 +118,6 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
                 subtitle = "为你精选 · ${displayDate(daily?.date.orEmpty())}",
                 // Keep the real quota detail in the account/entitlement sheet;
                 // the listening page stays as quiet as other real song lists.
-                description = "",
                 coverUrl = daily?.coverUrl?.takeIf { it.startsWith("http") } ?: songs.firstOrNull()?.coverUrl.orEmpty(),
                 icon = "star",
                 gradient = listOf(colors.accent, colors.accentSecondary, colors.artBackdrop),
@@ -122,7 +126,6 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
         is DetailRoute.Chart -> DetailVisual(
             title = route.title,
             subtitle = route.subtitle,
-            description = state.detailDescription,
             coverUrl = route.coverUrl,
             icon = "star",
                 gradient = artPalette("chart_${route.id}") + colors.artBackdrop,
@@ -132,7 +135,6 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
             DetailVisual(
                 title = meta?.title?.takeIf { it.isNotBlank() } ?: route.playlist.title,
                 subtitle = meta?.creator?.takeIf { it.isNotBlank() } ?: route.playlist.creator,
-                description = state.detailDescription,
                 coverUrl = meta?.coverUrl?.takeIf { it.startsWith("http") }
                     ?: route.playlist.coverUrl.takeIf { it.startsWith("http") }
                     ?: songs.firstOrNull { it.coverUrl.startsWith("http") }?.coverUrl.orEmpty(),
@@ -143,7 +145,6 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
         is DetailRoute.PopularPicks -> DetailVisual(
             title = "热门好歌精选",
             subtitle = "",
-            description = "",
             coverUrl = songs.firstOrNull()?.coverUrl.orEmpty(),
             icon = "star",
             gradient = artPalette("popular_picks_${songs.firstOrNull()?.id.orEmpty()}") + colors.artBackdrop,
@@ -154,7 +155,6 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
             DetailVisual(
                 title = playlist.name.ifBlank { "收藏歌单" },
                 subtitle = "酷狗收藏歌单 · $count 首",
-                description = "",
                 coverUrl = playlist.coverUrl.takeIf { it.startsWith("http") }
                     ?: songs.firstOrNull { it.coverUrl.startsWith("http") }?.coverUrl.orEmpty(),
                 icon = "list-music",
@@ -181,7 +181,6 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
             DetailVisual(
                 title = name,
                 subtitle = subtitle,
-                description = "",
                 coverUrl = avatar,
                 icon = "user",
                 gradient = artPalette("artist_${route.id}") + colors.artBackdrop,
@@ -205,7 +204,6 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
             DetailVisual(
                 title = title,
                 subtitle = subtitle,
-                description = "",
                 coverUrl = cover,
                 icon = "star",
                 gradient = artPalette("album_${route.id}") + colors.artBackdrop,
@@ -215,7 +213,6 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
             LocalKind.FAVORITES -> DetailVisual(
                 title = "喜爱的歌曲",
                 subtitle = if (state.account?.authenticated == true) "酷狗账号「我喜欢」 · ${songs.size} 首" else "我的资料库 · ${songs.size} 首",
-                description = "",
                 coverUrl = "",
                 icon = "heart",
                 iconFilled = true,
@@ -224,7 +221,6 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
             LocalKind.RECENTS -> DetailVisual(
                 title = "最近播放",
                 subtitle = "我的资料库 · ${library.recents.size} 条记录",
-                description = "",
                 coverUrl = "",
                 icon = "history",
                 gradient = listOf(colors.accent, colors.accentSecondary, colors.artBackdrop),
@@ -236,7 +232,6 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
                 DetailVisual(
                     title = meta?.name ?: route.title.ifBlank { "我的歌单" },
                     subtitle = if (cloudMirror) "酷狗云歌单 · $count 首" else "我的歌单 · $count 首",
-                    description = "",
                     coverUrl = meta?.remoteCoverUrl?.takeIf { it.startsWith("http") }
                         ?: songs.firstOrNull { it.coverUrl.startsWith("http") }?.coverUrl.orEmpty(),
                     icon = "list-music",
@@ -248,14 +243,19 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
     }
 
     val pagedDetail = route.supportsIncrementalPaging
-    val hasCollapsibleIntro = route is DetailRoute.Artist || route is DetailRoute.Album
+    val introTitle = when (route) {
+        is DetailRoute.Artist -> "歌手简介"
+        is DetailRoute.Album -> "专辑简介"
+        is DetailRoute.RemotePlaylist -> "歌单简介"
+        is DetailRoute.Chart -> "榜单简介"
+        else -> ""
+    }
     val isRemoteCollected = route is DetailRoute.RemotePlaylist &&
         state.account?.authenticated == true &&
         state.personal.collected.any { it.sourceGid == route.playlist.id || it.gid == route.playlist.id }
     val canCollectRemote = route is DetailRoute.RemotePlaylist &&
         state.account?.authenticated == true && !isRemoteCollected
-    val dailyPlaylistTitle = dailyCollectionTitle(state.daily?.date.orEmpty())
-    val dailyCollection = state.library.playlists.firstOrNull { it.name == dailyPlaylistTitle }
+    val dailyCollection = dailyCollectionPlaylist(state.daily?.date.orEmpty(), state.library.playlists)
     val isDailyCollected = route is DetailRoute.Daily && dailyCollectionComplete(songs, dailyCollection)
     val isAlbumCollected = route is DetailRoute.Album &&
         state.personal.collectedAlbums.any { it.collectedAlbumId == route.id }
@@ -290,7 +290,13 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
             }
         }
         route is DetailRoute.Daily && songs.isNotEmpty() && !isDailyCollected -> ({ vm.collectDailyPlaylist() })
+        route is DetailRoute.Daily && isDailyCollected -> ({ vm.uncollectDailyPlaylist() })
         else -> null
+    }
+    val collectPending = when (route) {
+        is DetailRoute.Daily -> state.dailyCollecting
+        is DetailRoute.RemotePlaylist -> route.playlist.id in state.collectPendingGids
+        else -> false
     }
     val artistRoute = route as? DetailRoute.Artist
     val canFollowArtist = artistRoute != null &&
@@ -311,12 +317,16 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
     val introText = when (route) {
         is DetailRoute.Artist -> state.detailDescription.ifBlank { state.detailArtist?.description.orEmpty() }.trim()
         is DetailRoute.Album -> state.detailDescription.ifBlank { state.detailAlbum?.description.orEmpty() }.trim()
+        is DetailRoute.RemotePlaylist, is DetailRoute.Chart -> state.detailDescription.trim()
         else -> ""
     }
     val exitSelectionMode: () -> Unit = {
         selectionMode = false
         selectedSongIds.clear()
     }
+    // System back leaves selection mode first; only a second back closes the
+    // detail page itself.
+    BackHandler(enabled = selectionMode) { exitSelectionMode() }
     val toggleSelectAll: () -> Unit = {
         if (allSongsSelected) {
             selectedSongIds.clear()
@@ -326,8 +336,11 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
         }
     }
     val favoriteSelected: () -> Unit = {
-        vm.setFavoriteForSongs(selectedSongs, favorite = !allSelectedFavorite)
-        if (selectedSongs.isNotEmpty()) exitSelectionMode()
+        // Keep the selection open after a batch toggle so tapping again can
+        // undo it (the plan and label follow the updated favourites state).
+        if (selectedSongs.isNotEmpty() && !favoritePending) {
+            vm.setFavoriteForSongs(selectedSongs, favorite = favoritePlan.favorite)
+        }
     }
     val addSelectedToPlaylist: () -> Unit = {
         if (selectedSongs.isNotEmpty()) {
@@ -347,6 +360,25 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
     // Prefetch the hero at its exact 202dp raster size so reopening a detail
     // page hits Coil's memory cache instead of flashing the placeholder.
     val heroArtPx = remember(artDensity) { with(artDensity) { 202.dp.roundToPx() } }
+    // The bar repeats the hero title, so keep it hidden until the hero heading
+    // scrolls under the bar. Thresholds follow the fixed hero geometry: 12dp
+    // content gap + 8dp top pad + 202dp art + 20dp gap puts the title top at
+    // the bar edge at 242dp, and up to two 31dp title lines finish passing at
+    // 304dp. Mochi reads titleProgress in the draw phase, so this only
+    // invalidates drawing, not composition.
+    val detailTitleProgress: () -> Float = remember(listState, artDensity) {
+        val startPx = with(artDensity) { 242.dp.toPx() }
+        val endPx = with(artDensity) { 304.dp.toPx() }
+        val progress: () -> Float = {
+            val scroll = if (listState.firstVisibleItemIndex > 0) {
+                Float.MAX_VALUE / 4f
+            } else {
+                listState.firstVisibleItemScrollOffset.toFloat()
+            }
+            ctSmoothstep(startPx, endPx, scroll)
+        }
+        progress
+    }
 
     LaunchedEffect(visual.coverUrl, songs.take(12), heroArtPx) {
         AppleArtLoader.prefetch(listOf(visual.coverUrl), heroArtPx)
@@ -370,8 +402,13 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
         title = visual.title,
         listState = listState,
         modifier = Modifier.fillMaxSize(),
+        titleProgress = detailTitleProgress,
         navigationIcon = {
-            ui.feice.mochi.navigation.MochiBackButton(onClick = vm::backFromDetail)
+            if (selectionMode) {
+                ui.feice.mochi.navigation.MochiBackButton(onClick = exitSelectionMode)
+            } else {
+                ui.feice.mochi.navigation.MochiBackButton(onClick = vm::backFromDetail)
+            }
         },
     ) {
         item(key = "detail_hero_${route.hashCode()}") {
@@ -388,24 +425,36 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
                 isCollected = heroCollected,
                 collectLabel = if (heroCollected) "已收藏" else "收藏",
                 collectFilled = heroCollected,
+                collectPending = collectPending,
                 onFollow = if (canFollowArtist && artistRoute != null && !artistFollowPending) ({ vm.toggleArtistFollow(artistRoute.id) }) else null,
                 isFollowed = isArtistFollowed,
                 followPending = artistFollowPending,
                 playLabel = playLabel,
-                onSelect = if (songs.isNotEmpty() && !selectionMode && !pagedDetail) ({
+                onSelect = if (songs.isNotEmpty() && !pagedDetail) ({
                     selectedSongIds.clear()
                     selectionMode = true
                 }) else null,
+                selectionMode = selectionMode,
+                selectedCount = selectedSongs.size,
+                allSelected = allSongsSelected,
+                favoriteLabel = favoritePlan.label,
+                favoritesEnabled = selectedSongs.isNotEmpty() && !favoritePending,
+                playlistEnabled = selectedSongs.isNotEmpty(),
+                onToggleSelectAll = toggleSelectAll,
+                onDoneSelection = exitSelectionMode,
+                onFavoriteSelected = favoriteSelected,
+                onAddSelectedToPlaylist = addSelectedToPlaylist,
+                onRemoveSelectedFromPlaylist = removeSelectedFromPlaylist,
                 onClearRecents = if (route is DetailRoute.Local && route.kind == LocalKind.RECENTS && songs.isNotEmpty()) ({
                     vm.clearRecents()
                 }) else null,
             )
         }
-        if (hasCollapsibleIntro && introText.isNotBlank()) {
+        if (introTitle.isNotEmpty() && introText.isNotBlank()) {
             item(key = "detail_intro_${route.hashCode()}") {
                 ExpandableDetailIntro(
                     stateKey = route.hashCode().toString(),
-                    title = if (route is DetailRoute.Artist) "歌手简介" else "专辑简介",
+                    title = introTitle,
                     text = introText,
                     collapsedMaxLines = if (route is DetailRoute.Artist) 3 else 2,
                 )
@@ -456,20 +505,7 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
             }
             else -> {
                 item(key = "tracks_header") {
-                    if (selectionMode) {
-                        DetailSelectionBar(
-                            selectedCount = selectedSongs.size,
-                            totalCount = songs.size,
-                            allSelected = allSongsSelected,
-                            favoriteLabel = if (allSelectedFavorite) "取消喜爱" else "喜爱",
-                            onToggleAll = toggleSelectAll,
-                            onFavorite = favoriteSelected,
-                            onAddToPlaylist = addSelectedToPlaylist,
-                            onRemoveFromPlaylist = removeSelectedFromPlaylist,
-                            onDone = exitSelectionMode,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    } else if (route is DetailRoute.Daily) {
+                    if (route is DetailRoute.Daily) {
                         DailyTrackSectionHeader(count = songs.size)
                     } else {
                         Row(
@@ -574,120 +610,6 @@ fun DetailScreen(state: AppleUiState, vm: AppleViewModel) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun DetailSelectionBar(
-    selectedCount: Int,
-    totalCount: Int,
-    allSelected: Boolean,
-    favoriteLabel: String,
-    onToggleAll: () -> Unit,
-    onFavorite: () -> Unit,
-    onAddToPlaylist: () -> Unit,
-    onRemoveFromPlaylist: (() -> Unit)?,
-    onDone: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalAppleColors.current
-    val enabled = selectedCount > 0
-    val shape = MochiRoundedRectangle(22.dp)
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .shadow(10.dp, shape, ambientColor = colors.shadow, spotColor = colors.shadow)
-            .clip(shape)
-            .background(colors.backgroundElevated)
-            .border(1.dp, colors.divider, shape)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-    ) {
-        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                CtText(
-                    "已选 $selectedCount/$totalCount 首",
-                    style = AppleType.caption.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
-                    color = colors.textPrimary,
-                    modifier = Modifier.weight(1f),
-                )
-                SelectionBarButton(
-                    label = if (allSelected) "取消全选" else "全选",
-                    icon = null,
-                    enabled = totalCount > 0,
-                    onClick = onToggleAll,
-                )
-                Spacer(Modifier.width(8.dp))
-                SelectionBarButton(
-                    label = "完成",
-                    icon = "check",
-                    enabled = true,
-                    primary = true,
-                    onClick = onDone,
-                )
-            }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                SelectionBarButton(
-                    label = favoriteLabel,
-                    icon = "heart",
-                    enabled = enabled,
-                    onClick = onFavorite,
-                )
-                SelectionBarButton(
-                    label = "加入歌单",
-                    icon = "list-plus",
-                    enabled = enabled,
-                    onClick = onAddToPlaylist,
-                )
-                if (onRemoveFromPlaylist != null) {
-                    SelectionBarButton(
-                        label = "从歌单移除",
-                        icon = "trash",
-                        enabled = enabled,
-                        destructive = true,
-                        onClick = onRemoveFromPlaylist,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SelectionBarButton(
-    label: String,
-    icon: String?,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    primary: Boolean = false,
-    destructive: Boolean = false,
-) {
-    val colors = LocalAppleColors.current
-    MochiButton(
-        onClick = onClick,
-        enabled = enabled,
-        style = if (primary) MochiButtonStyle.Filled else MochiButtonStyle.Tonal,
-        minHeight = 38.dp,
-        contentPadding = PaddingValues(horizontal = 14.dp),
-    ) {
-        val tint = when {
-            primary -> Color.White
-            destructive -> colors.warningText
-            else -> colors.accent
-        }
-        if (icon != null) {
-            CtIcon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(5.dp))
-        }
-        CtText(
-            label,
-            style = AppleType.caption.copy(fontWeight = FontWeight.SemiBold),
-            color = tint,
-            maxLines = 1,
-        )
-    }
-}
-
 /**
  * Long upstream introductions stay out of the hero. They collapse to a short
  * preview and only show a disclosure control when the real text overflows.
@@ -737,20 +659,32 @@ private fun DetailHero(
     isCollected: Boolean = false,
     collectLabel: String = "收藏",
     collectFilled: Boolean = false,
+    collectPending: Boolean = false,
     onFollow: (() -> Unit)? = null,
     isFollowed: Boolean = false,
     followPending: Boolean = false,
     playLabel: String = "播放全部",
     onSelect: (() -> Unit)? = null,
+    selectionMode: Boolean = false,
+    selectedCount: Int = 0,
+    allSelected: Boolean = false,
+    favoriteLabel: String = "收藏",
+    favoritesEnabled: Boolean = false,
+    playlistEnabled: Boolean = false,
+    onToggleSelectAll: (() -> Unit)? = null,
+    onDoneSelection: (() -> Unit)? = null,
+    onFavoriteSelected: (() -> Unit)? = null,
+    onAddSelectedToPlaylist: (() -> Unit)? = null,
+    onRemoveSelectedFromPlaylist: (() -> Unit)? = null,
     onClearRecents: (() -> Unit)? = null,
 ) {
     val colors = LocalAppleColors.current
-    Box(modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
+    Box(modifier = Modifier.fillMaxWidth()) {
         // The root Fluid atmosphere runs continuously behind the fixed header
         // and hero. A hero-local wash used to create a horizontal colour seam
         // at the bottom of the new masthead, so details add no second plate.
         Column(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (visual.coverUrl.startsWith("http")) {
@@ -793,106 +727,165 @@ private fun DetailHero(
                 modifier = Modifier.padding(horizontal = 26.dp),
                 contentAlignment = Alignment.Center,
             )
-            if (visual.subtitle.isNotBlank()) {
+            val heroSubtitle = if (selectionMode) "已选 $selectedCount 首" else visual.subtitle
+            if (heroSubtitle.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
                 ui.feice.mochi.effect.content.MochiBlurText(
-                    text = visual.subtitle,
+                    text = heroSubtitle,
                     style = AppleType.bodyMedium.copy(fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
                     color = colors.textSecondary,
                     modifier = Modifier.padding(horizontal = 24.dp),
                     contentAlignment = Alignment.Center,
                 )
             }
-            if (visual.description.isNotBlank()) {
-                Spacer(Modifier.height(9.dp))
-                CtText(
-                    visual.description,
-                    style = AppleType.caption.copy(lineHeight = 19.sp),
-                    color = colors.textSecondary.copy(alpha = 0.88f),
-                    textAlign = TextAlign.Center,
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 34.dp),
-                )
-            }
             Spacer(Modifier.height(18.dp))
             // One unified action row: the primary play capsule followed by the
-            // secondary actions of the same 52dp glass height (collect state for
-            // remote playlists, rename/delete for playlists kept on this device).
-            // FlowRow only wraps under extreme narrow width / large font.
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                DetailPrimaryAction(
-                    label = playLabel,
-                    accessibilityLabel = if (isPlayingContext) "从头播放" else playLabel,
-                    onClick = onPlay,
-                )
-                if (onCollect != null) {
-                    DetailSecondaryAction(
-                        icon = "heart",
-                        label = collectLabel,
-                        iconFilled = collectFilled,
-                        iconTint = colors.favorite,
-                        onClick = onCollect,
-                        accessibilityLabel = if (collectFilled) "取消收藏" else null,
-                    )
-                } else if (isCollected) {
-                    DetailSecondaryAction(
-                        icon = "heart",
-                        iconFilled = true,
-                        label = "已收藏",
-                        iconTint = colors.favorite,
-                        onClick = null,
-                    )
-                }
-                if (onFollow != null) {
-                    DetailSecondaryAction(
-                        icon = "user",
-                        iconFilled = isFollowed,
-                        label = if (isFollowed) "已关注" else "关注",
-                        iconTint = if (isFollowed) colors.accent else colors.textPrimary,
-                        onClick = onFollow,
-                        accessibilityLabel = if (isFollowed) "取消关注歌手" else "关注歌手",
-                    )
-                }
-                if (onRename != null) {
-                    DetailSecondaryAction(
-                        icon = "pencil",
-                        label = "重命名",
-                        iconTint = colors.textPrimary,
-                        onClick = onRename,
-                        accessibilityLabel = "重命名歌单",
-                    )
-                }
-                if (onDelete != null) {
-                    DetailSecondaryAction(
-                        icon = "trash",
-                        label = "删除",
-                        iconTint = colors.warningText,
-                        onClick = onDelete,
-                        accessibilityLabel = "删除歌单",
-                    )
-                }
-                if (onSelect != null) {
-                    DetailSecondaryAction(
-                        icon = "list-checks",
-                        label = "多选",
-                        iconTint = colors.textPrimary,
-                        onClick = onSelect,
-                        accessibilityLabel = "多选歌曲",
-                    )
-                }
-                if (onClearRecents != null) {
-                    DetailSecondaryAction(
-                        icon = "trash",
-                        label = "清空",
-                        iconTint = colors.warningText,
-                        onClick = onClearRecents,
-                        accessibilityLabel = "清空最近播放",
-                    )
+            // secondary actions of the same 52dp glass height. In selection
+            // mode the row becomes exactly 全选 + 完成 (one 52dp line on every
+            // width), so longer labels like 取消全选 can never wrap and push
+            // the list below.
+            AnimatedContent(
+                targetState = selectionMode,
+                transitionSpec = {
+                    fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                },
+                label = "detailHeroActions",
+            ) { selecting ->
+                if (selecting) {
+                    // All selection controls share one compact single row so
+                    // longer labels (取消全选/取消收藏) never wrap the layout.
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        DetailSecondaryAction(
+                            icon = null,
+                            label = if (allSelected) "取消全选" else "全选",
+                            iconTint = colors.textPrimary,
+                            onClick = onToggleSelectAll,
+                            accessibilityLabel = if (allSelected) "取消全选" else "全选歌曲",
+                            horizontalPadding = 14.dp,
+                        )
+                        DetailSecondaryAction(
+                            icon = null,
+                            label = favoriteLabel,
+                            iconTint = colors.accent,
+                            textColor = colors.accent,
+                            onClick = if (favoritesEnabled) onFavoriteSelected else null,
+                            accessibilityLabel = favoriteLabel,
+                            horizontalPadding = 14.dp,
+                        )
+                        DetailSecondaryAction(
+                            icon = null,
+                            label = "加入歌单",
+                            iconTint = colors.accent,
+                            textColor = colors.accent,
+                            onClick = if (playlistEnabled) onAddSelectedToPlaylist else null,
+                            accessibilityLabel = "加入歌单",
+                            horizontalPadding = 14.dp,
+                        )
+                        if (onRemoveSelectedFromPlaylist != null) {
+                            DetailSecondaryAction(
+                                icon = null,
+                                label = "从歌单移除",
+                                iconTint = colors.warningText,
+                                textColor = colors.warningText,
+                                onClick = if (playlistEnabled) onRemoveSelectedFromPlaylist else null,
+                                accessibilityLabel = "从歌单移除",
+                                horizontalPadding = 14.dp,
+                            )
+                        }
+                        DetailSecondaryAction(
+                            icon = null,
+                            label = "完成",
+                            iconTint = colors.textPrimary,
+                            onClick = onDoneSelection,
+                            accessibilityLabel = "完成多选",
+                            horizontalPadding = 14.dp,
+                        )
+                    }
+                } else {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        DetailPrimaryAction(
+                            label = playLabel,
+                            accessibilityLabel = if (isPlayingContext) "从头播放" else playLabel,
+                            onClick = onPlay,
+                        )
+                        if (onCollect != null) {
+                            DetailSecondaryAction(
+                                icon = "heart",
+                                label = when {
+                                    collectPending && collectFilled -> "取消中…"
+                                    collectPending -> "收藏中…"
+                                    else -> collectLabel
+                                },
+                                iconFilled = collectFilled,
+                                iconTint = colors.favorite,
+                                onClick = onCollect,
+                                loading = collectPending,
+                                accessibilityLabel = if (collectFilled) "取消收藏" else null,
+                            )
+                        } else if (isCollected) {
+                            DetailSecondaryAction(
+                                icon = "heart",
+                                iconFilled = true,
+                                label = "已收藏",
+                                iconTint = colors.favorite,
+                                onClick = null,
+                            )
+                        }
+                        if (onFollow != null) {
+                            DetailSecondaryAction(
+                                icon = "user",
+                                iconFilled = isFollowed,
+                                label = if (isFollowed) "已关注" else "关注",
+                                iconTint = if (isFollowed) colors.accent else colors.textPrimary,
+                                onClick = onFollow,
+                                accessibilityLabel = if (isFollowed) "取消关注歌手" else "关注歌手",
+                            )
+                        }
+                        if (onRename != null) {
+                            DetailSecondaryAction(
+                                icon = "pencil",
+                                label = "重命名",
+                                iconTint = colors.textPrimary,
+                                onClick = onRename,
+                                accessibilityLabel = "重命名歌单",
+                            )
+                        }
+                        if (onDelete != null) {
+                            DetailSecondaryAction(
+                                icon = "trash",
+                                label = "删除",
+                                iconTint = colors.warningText,
+                                onClick = onDelete,
+                                accessibilityLabel = "删除歌单",
+                            )
+                        }
+                        if (onSelect != null) {
+                            DetailSecondaryAction(
+                                icon = "list-checks",
+                                label = "多选",
+                                iconTint = colors.textPrimary,
+                                onClick = onSelect,
+                                accessibilityLabel = "多选歌曲",
+                            )
+                        }
+                        if (onClearRecents != null) {
+                            DetailSecondaryAction(
+                                icon = "trash",
+                                label = "清空",
+                                iconTint = colors.warningText,
+                                onClick = onClearRecents,
+                                accessibilityLabel = "清空最近播放",
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -918,26 +911,43 @@ private fun DetailPrimaryAction(label: String, accessibilityLabel: String, onCli
 /** Secondary glass capsule matching the hero's primary and collect pills. */
 @Composable
 private fun DetailSecondaryAction(
-    icon: String,
+    icon: String?,
     label: String,
     iconTint: Color,
     onClick: (() -> Unit)?,
     iconFilled: Boolean = false,
     accessibilityLabel: String? = null,
+    horizontalPadding: Dp = 20.dp,
+    textColor: Color? = null,
+    loading: Boolean = false,
 ) {
+    // Heart / follow icons toggle outline↔filled in place: use the
+    // magic-replace morph so the collect and follow buttons transform like the
+    // other stateful glyphs instead of swapping vectors instantly.
+    val morphVector = if (icon == "heart" || icon == "user") {
+        rememberCtIcon(
+            name = icon,
+            style = if (iconFilled) ui.feice.mochi.icons.MochiIconStyle.Filled else ui.feice.mochi.icons.MochiIconStyle.Outline,
+        )
+    } else {
+        null
+    }
     GlassPillButton(
         label = label,
         onClick = { onClick?.invoke() },
         primary = false,
         enabled = onClick != null,
         height = 52.dp,
-        horizontalPadding = 20.dp,
+        horizontalPadding = horizontalPadding,
         leadingIcon = icon,
         leadingIconStyle = if (iconFilled) ui.feice.mochi.icons.MochiIconStyle.Filled else ui.feice.mochi.icons.MochiIconStyle.Outline,
+        leadingIconVector = morphVector,
         iconSize = 18.dp,
+        textColor = textColor,
         iconTint = iconTint,
         textStyle = AppleType.bodyMedium,
         accessibilityLabel = accessibilityLabel,
+        loading = loading,
     )
 }
 

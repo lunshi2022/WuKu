@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark system theme: only flips the status-bar glyph polarity; everything else inherits Base. -->
+    <style name="Theme.ClearTune" parent="Theme.ClearTune.Base">
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

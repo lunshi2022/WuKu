@@ -23,13 +23,13 @@
 
 - `app/.../MainActivity.kt`挂`apple.ClearTuneAppleRoot`;旧`ui/`、`AppViewModel.kt`不可达;勿把`data/ApiClient.kt`当现行。Root四栏`LISTEN_NOW/BROWSE/LIBRARY/SEARCH`,叠Dock/迷你、播放页morph、个人中心、弹层;四栏见`CtPageScaffolds`,无头像,账号进「我的」。
 - `apple/AppleViewModel.kt`：`MutableStateFlow<AppleUiState>` 单一状态；搜索防抖/任务取消；`PlaybackSession.error=PlaybackFailure(code,message)`；`PlaybackCheckpointStore` 首帧前回填上次队列。`restoreIntoController` 只 `setMediaItems`，不自动 `prepare()/play()`；冷恢复 IDLE+paused，`resumeAfterSeek` 只由用户播放/切歌/队列点播触发；`syncFromController` 仅 restoredIdle 用快照进度，不被 0 覆盖；约1.5s落盘+`onCleared`；退后台服务仍在则直接接管现场。
-- 页面仍在`:app`（HomeScreen/DetailScreen/Overlays/PersonalCenter等）。主页暖色Fluid+玻璃Dock/迷你：左日推固定当日首张真实封面播整队;右官方card_id=3整批真歌;下方去重真「专属推荐」,无最近/假猜你喜欢/加赠/轮换封面/省略号硬裁,长标题渐隐/关动画两行,见`docs/home-popular-picks-v278.md`。榜单BrowseScreen用FeatureTile等权网格,含封面/榜名/左下量;见`docs/discover-rank-page-2026-12-20.md`
+- 页面在`:app`(HomeScreen)。主页暖色Fluid+玻璃Dock：左日推固定当日首张真实封面播整队;右官方card_id=3整批真歌;下方去重真「专属推荐」,无最近/假猜你喜欢/加赠/轮换封面/硬裁,长标题渐隐/关动画两行,见`docs/home-popular-picks-v278.md`。加载整页骨架;`partialFailures`保旧子源,缺源显重试。榜单BrowseScreen用FeatureTile等权网格,含封面/榜名/左下量;见`docs/discover-rank-page-2026-12-20.md`
 - **计数与分页审计**：艺人/专辑整卡进真详情；榜单、远端歌单、艺人、专辑统一触底续页+去重，界面只显上游总数（共N首），不露已载入分子；搜索相关歌曲用上游total。见 `docs/catalog-pagination-audit-2026-12-20.md`。
 - **搜索**：分组热搜+双列榜卡；无取消，tab按综合序(仅有数据项，续页不重置)；歌曲续页；播放全部=MochiButton ProminentGlass(42dp/16dp加载)；最佳匹配44dp MochiIconButton双圆盘；防抖不清屏、记历史。详情LRU(12键,空不缓存)+202dp预热+路由URL优先+同步内存首帧真图；分类/滚动恢复。见`docs/search-page-redesign-2026-12-23.md`。
 - `core:designsystem/.../LiquidGlass.kt`:GlassPalette/GlassFinish/GlassPolicy及玻璃表面;`LiquidChrome.kt`只适配主题,`PlayerHeroGeometry` 44dp/15sp。玻璃两栈:迷你/Dock/紧凑键/搜索脱离键=自写Backdrop`liquidGlassSurface`(vibrancy+blur3dp+lens15/38色散+高光),Dock展开=`MochiTabBar`(透明底)叠其上;栏控件/滚动边缘/菜单/弹窗=`mochiMaterials`默认(bar/control/sheet Regular,menu/alert Thick);`glass_blur`关静态回退。`:core:data` public data模型跨模块不可smart-cast,用局部非空/`orEmpty()`;embedded `internal`,外部只走`AppleStore/AppleApi`。
 - **封面加载 Coil 3.6.3**：`ClearTuneApplication`共享`SingletonImageLoader`(内存22%/盘160MB/并发96/32/180ms);`AppleArt`按尺寸采样、变体URL分键缓存,渐变+音符占位;基线400,白名单CDN≤200px改150(不碰签名,失败回退);`AppleArtLoader`去重预热+`PlayerHeroLayer`读内存;缺封面按歌名/歌手/时长严配官方搜索真实补齐(队列/详情/库仅内存缓存),本机歌单回退首曲;仅缓存公开封面。见`docs/cover-*.md`。
 - **动效/歌词（MeloX式）**：已核验URL仅内存;PlayerScreenNext+LyricsStage+MeloXPlayerStyle+PlayerMorph。暂停0.74↔播放1.0弹簧,三行逐词点亮;沉浸页72dp缩略头、邻行渐隐模糊、5s退控件唤回、2.5s回中。浏览去模糊/上下缘渐隐/拉丁词内插/拖进度预览;播放页背景同首页FluidBackdrop(深色封面取色),控制台透明无遮罩/底板,歌名纯白、迷你条墨色(`playerHeroTitleWhiteFraction`),迷你胶囊同自写Backdrop玻璃且艺人加深;浮层=MochiPopoverBox;对齐/字重生效、动效逐字/整行(`lyric_style`);官方译文见`docs/lyrics-translation-2026-12-27.md`;15/30/60分/播完当前曲、单键轮换见`docs/queue-mode-menu-2026-12-26.md`;控制台/传输/音量裸白(仅选中页键白盘)。**歌词页切换**：竖屏点封面/三行进、头/Back回;宽屏三行、播放无操作5s自动瀑布、点按回三行;底部仅评论/队列/定时;隐藏态首点只唤回,`.pointerInput(song.id)`防旧委托;见`docs/player-lyrics-*.md`;横屏5s沉浸(见`docs/landscape-player-polish-2026-12-27.md`),真机/大屏未验。
-- **设置/共享组件**：依赖Mochi 0.7.0+mochi-icons(`MochiBridge.kt`暖色适配,根包`MochiTheme`);歌曲「⋯」唯一`SongMenuButton`(深玻璃)。设置实底`MochiTitleBar`,仅资料库齿轮=设置;AppleDialog→MochiDialog。详情hero仅返回栏/无随机,主胶囊按范围播音(全部/当前列表),次胶囊收藏/只读已收藏。按钮`GlassButtons.kt`;页面壳`CtPageScaffolds.kt`:washTop+`mochiScrollEdgeBlur` 8dp Frosted+hairline;四栏大标题内联滚动,详情/收藏/榜紧凑,设置/我的/搜索=MochiTitleBar。`MochiBridge`色阶单调+`MochiSegmented`默认白thumb;VIP徽标`CtVipStatusChip`(自绘皇冠/金渐变,紧随昵称);列表/卡/行/状态Chip/图标=MochiList*,刷新=脚手架`onRefresh`,开关/分段/页签/Toast/搜索/芯片/复选/滑动行/滑杆/空态骨架/返回=Mochi件(播放页深色`LocalAppleColors`+`MochiTheme`);播放/传输/页键/音量=MochiIconButton,播放暂停/红心=MochiMorphIcon(`CtHeartIcon`),加载=MochiActivityIndicator,符号=MochiSymbolEffect,变换=MochiBlur*,长列表`.mochiScrollIndicator`。自写:高潮进度轨/Fluid/封面/迷你条收起态/业务卡/评论。
+- **设置/共享组件**：依赖Mochi 0.7.0+mochi-icons(`MochiBridge.kt`暖色适配,根包`MochiTheme`);歌曲「⋯」唯一`SongMenuButton`(深玻璃)。设置实底`MochiTitleBar`,仅资料库齿轮=设置;AppleDialog→MochiDialog。详情hero仅返回栏/无随机,主胶囊按范围播音(全部/当前列表),次胶囊收藏/只读已收藏。按钮`GlassButtons.kt`;页面壳`CtPageScaffolds.kt`:washTop+`mochiScrollEdgeBlur` 8dp Frosted+hairline;四栏大标题内联滚动,详情/收藏/榜紧凑(详情顶栏标题随Hero滚出淡入),设置/我的/搜索=MochiTitleBar。`MochiBridge`色阶单调+`MochiSegmented`默认白thumb;VIP徽标`CtVipStatusChip`(自绘皇冠/金渐变,紧随昵称);列表/卡/行/状态Chip/图标=MochiList*,刷新=脚手架`onRefresh`,开关/分段/页签/Toast/搜索/芯片/复选/滑动行/滑杆/空态骨架/返回=Mochi件(播放页深色`LocalAppleColors`+`MochiTheme`);播放/传输/页键/音量=MochiIconButton,状态图标=MochiMorphIcon,加载=MochiActivityIndicator,符号=MochiSymbolEffect,变换=MochiBlur*,长列表`.mochiScrollIndicator`。自写:高潮进度轨/Fluid/封面/迷你条收起态/业务卡/评论。
 - **播放能力**：裸白播放键收缩换字回弹;音量无滑块胶囊轨直滑回读`STREAM_MUSIC`,固定路由禁用。进度行唯一档位,实际/默认/切换中分开;`switchCurrentQuality`预检、原位替换、失败或降档不改默认。评论: 热门(`topliked`)/最新(`newest`)真排序+每查询缓存、行重构/骨架屏、播页真数角标(§5),见`docs/comments-*.md`;浮层隐藏根hero,设置实色。**高潮**：官方`/v1/audio_climax/audio`按hash取start/end(同曲异hash回退);进度轨仅画start标记,点/拖轨道在start±3s磁吸到官方start;无数据不画不伪造。见`docs/player-climax-and-lyrics-2026-12-26.md`。
 - **应用内更新(2.8.0)**：`AppUpdate.kt`/`AppUpdater.kt`/`AppUpdateDialog.kt`；`vm.update`独立StateFlow，关于页「检查更新」+启动自动检查(12h)；清单`update/version.json`→GitHub Releases API→发布页；直连失败回退公开镜像；下载到`cacheDir/updates`分段续传并校验size/SHA-256，FileProvider调系统安装器需`REQUEST_INSTALL_PACKAGES`；仓库`lunshi2022/WuKu`，详见`docs/app-update-2027-01-01.md`。
 
@@ -61,8 +61,9 @@ $adb='D:\android-toolchain\sdk\platform-tools\adb.exe'
 
 ## 5. 当前验证与维护备忘 v280
 
-- **设置/均衡器**：同时播放、常亮、淡入淡出、音质角标、氛围、封面缓存统计+清除、十段EQ(`PlaybackEqualizer`,prefs `equalizer_*`)；歌词官方翻译仅KRC type=1、歌词偏移±1s；评论只读(P0真排序/P1图·属地·热词)；通知栏两枚按钮；P1队列编辑/最近播放撤销/详情多选。分别见`docs/equalizer-*`、`lyrics-translation-*`、`comments-*`、`notification-*`、`p1-local-enhancements-*`。
-- **更名/更新(2027-01-01)**：应用与文档更名「无酷」，开发者论世先生；2.8.0新增应用内检查更新/下载/安装(清单`update/version.json`，直连失败走公开镜像)；`docs/evidence`、`docs/screenshots`仅本地不入库。见`docs/app-update-2027-01-01.md`。
+- **设置/均衡器**：同时播放、常亮、淡入淡出、音质角标、氛围、封面缓存统计+清除、十段EQ(`PlaybackEqualizer`,prefs `equalizer_*`)；歌词官方翻译仅KRC type=1、歌词偏移±1s；评论只读(P0真排序/P1图·属地·热词)；通知栏两枚按钮；P1队列编辑/最近播放撤销/详情多选。见`docs/equalizer-*`等5文档。
+- **更名/更新(2027-01-01)**：2.8.0新增应用内检查更新/下载/安装；`docs/evidence`、`docs/screenshots`仅本地不入库。见`docs/app-update-2027-01-01.md`。
+- **启动页(2027-01-01)**：`BrandSplash.kt`+`themes.xml`+`values(-night)`；系统splash纯暖底(图标透明)，Compose自绘W+无酷，事件驱动(日推/1s上限/180ms快路径/关动画跳过)，见`docs/brand-splash-2027-01-01.md`。
 - **待做**：v6/MakcRe差异脱敏回归、真登录最终包写/续期、更新下载安装真机实测、实体机/低端/平板/耗电、发布签名；不恢复动态封面抓取/手机号登录/夜幕主页重做。
 
 ## 6. 用户分享的参考项目
@@ -75,7 +76,7 @@ $adb='D:\android-toolchain\sdk\platform-tools\adb.exe'
 ### 6.2 2026-12-19 新增 11 仓深调研
 
 - **详见 `docs/reference-survey-2026-12-19.md`**（`tmp/research/refs/`草稿勿提交/打包）。
-- **核心结论**：Samoyed只借协议/授权/下载事务；**MakcRe 257模块MIT已vendor，v6 tracker未实测**；时音等仅静态参考；更新功能只读参考QsMusic/Samoyed/MeloX。
+- **核心结论**：Samoyed只借协议/授权/下载事务；**MakcRe 257模块MIT已vendor，v6 tracker未实测**；其他仓仅静态参考。
 - **红线**：参考仓存在许可空白/明文会话等风险；只借可观察行为，**不引用/复制/运行凭证、日志、源码或绕权益模式**。
 
 ### 6.3 2026-12-27 Mochi 组件库对照

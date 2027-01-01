@@ -46,6 +46,9 @@ class ListeningArchiveLogicTest {
         assertEquals(67_000L, summary.weekMs)
         assertEquals(127_000L, summary.monthMs)
         assertEquals(2, summary.totalPlays) // 20s unfinished + 12s/240s are below qualified thresholds
+        assertEquals(1, summary.todayPlays)
+        assertEquals(1, summary.weekPlays)
+        assertEquals(2, summary.monthPlays)
         assertEquals(3, summary.activeDays)
         assertEquals("上周的歌", summary.topSongs.first().title)
         assertEquals(60_000L, summary.topSongs.first().playedMs)
@@ -54,6 +57,20 @@ class ListeningArchiveLogicTest {
         assertEquals("乙歌手", summary.topArtists.first().name)
         assertEquals(67_000L, summary.topArtists.first().playedMs)
         assertEquals(1, summary.topArtists.first().playCount)
+    }
+
+    @Test fun topSongsRankByQualifiedPlayCountBeforeDuration() {
+        val now = at(2026, 12, 18, 20, 0)
+        val rows = listOf(
+            // Song B: one long qualified play (60s) beats A on duration but not on count.
+            row("HASH_B", "长歌", "乙歌手", 60_000L, at = at(2026, 12, 18, 9)),
+            // Song A: two shorter qualified plays (2 × 20s = 40s total).
+            row("HASH_A", "短歌", "甲歌手", 20_000L, durationMs = 20_000L, at = at(2026, 12, 18, 10)),
+            row("HASH_A", "短歌", "甲歌手", 20_000L, durationMs = 20_000L, at = at(2026, 12, 18, 11)),
+        )
+        val summary = LocalListeningAggregator.summarize(rows, now, zone)
+        assertEquals(listOf("短歌", "长歌"), summary.topSongs.map { it.title })
+        assertEquals(2, summary.topSongs.first().playCount)
     }
 
     @Test fun emptyArchiveIsZeroNotAFabricatedBaseline() {

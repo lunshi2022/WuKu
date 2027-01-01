@@ -1,8 +1,10 @@
 package com.cleartune.music.apple
 
+import com.cleartune.music.data.Song
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /** Which source the 声音档案 section is showing. The two sources never merge into one number. */
 internal enum class ArchiveScope { Official, Local }
@@ -55,4 +57,56 @@ internal fun officialArtistAggregates(ranking: OfficialRanking): List<OfficialAr
             .forEach { name -> totals[name] = (totals[name] ?: 0L) + weight }
     }
     return totals.entries.sortedByDescending { it.value }.map { OfficialArtistAgg(it.key, it.value) }
+}
+
+private val LOCAL_ARCHIVE_HASH = Regex("^[0-9A-Fa-f]{32}$")
+
+/**
+ * Rebuilds a playable queue entry from a device-local archive row so the local
+ * top songs behave like the official ones. Only genuine KuGou audio hashes can
+ * resolve an upstream URL; rows recorded without one stay display-only.
+ */
+internal fun localArchivePlayableSong(stat: LocalSongStat): Song? {
+    val hash = stat.hash.trim()
+    if (!LOCAL_ARCHIVE_HASH.matches(hash)) return null
+    return Song(
+        id = "local_${hash.uppercase(Locale.ROOT)}",
+        title = stat.title,
+        artist = stat.artist,
+        album = "",
+        hash = hash,
+        coverUrl = stat.coverUrl.takeIf { it.startsWith("https://") }.orEmpty(),
+        durationMs = 0L,
+        audioId = "",
+        albumId = "",
+    )
+}
+
+/**
+ * Favorite toggle target for a local archive row. Prefer the complete Song the
+ * device library already knows for the same hash (it carries the album/audio
+ * identity official cloud writes need and shares the favorite id), otherwise
+ * fall back to the locally rebuilt Song.
+ */
+internal fun localArchiveFavoriteSong(stat: LocalSongStat, librarySongs: List<Song>): Song {
+    val hash = stat.hash.trim()
+    if (hash.isNotBlank()) {
+        librarySongs.firstOrNull { it.hash.equals(hash, ignoreCase = true) }?.let { full ->
+            val cover = full.coverUrl.ifBlank {
+                stat.coverUrl.takeIf { it.startsWith("https://") }.orEmpty()
+            }
+            return if (cover == full.coverUrl) full else full.copy(coverUrl = cover)
+        }
+    }
+    return localArchivePlayableSong(stat) ?: Song(
+        id = "local_${stat.songId.ifBlank { hash }.uppercase(Locale.ROOT)}",
+        title = stat.title,
+        artist = stat.artist,
+        album = "",
+        hash = hash,
+        coverUrl = stat.coverUrl.takeIf { it.startsWith("https://") }.orEmpty(),
+        durationMs = 0L,
+        audioId = "",
+        albumId = "",
+    )
 }

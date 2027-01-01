@@ -1,6 +1,7 @@
 package com.cleartune.music.apple
 
 import android.os.Build
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -43,6 +44,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -51,12 +53,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cleartune.music.BuildConfig
+import com.cleartune.music.R
 import com.cleartune.music.designsystem.CtDefaults
 import com.cleartune.music.designsystem.CtShapes
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import ui.feice.mochi.effect.glass.mochiBackdropSource
+import ui.feice.mochi.effect.glass.rememberMochiBarBackdrop
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiHorizontalDivider
@@ -115,14 +120,18 @@ fun SettingsOverlay(state: AppleUiState, vm: AppleViewModel) {
             vm.selectSettingsTab(it)
         }
     }
+    val barBackdrop = rememberMochiBarBackdrop(rememberCtBarBackground())
     Box(modifier = Modifier.fillMaxSize()) {
-        CtFluidBackdrop(state)
+        Box(modifier = Modifier.fillMaxSize().mochiBackdropSource(barBackdrop)) {
+            CtFluidBackdrop(state)
+        }
         Column(Modifier.fillMaxSize()) {
             MochiTitleBar(
                 title = "设置",
                 navigationIcon = { MochiBackButton(onClick = vm::closeSettings) },
                 background = rememberCtBarBackground(),
                 backgroundProgress = { 0f },
+                backdrop = barBackdrop,
             )
             CtMochiTabRow(
                 labels = tabs.map { it.label },
@@ -629,14 +638,14 @@ private fun AccountSettingsPage(state: AppleUiState, vm: AppleViewModel) {
 private fun StorageSettingsPage(state: AppleUiState, vm: AppleViewModel) {
     val cache = state.artworkCache
     LaunchedEffect(Unit) { vm.refreshArtworkCacheStats() }
-    MochiListSection(header = "封面图片缓存") {
+    MochiListSection(header = "存储空间") {
         MochiListRow(
-            title = "公开封面缓存",
-            subtitle = "封面与背景取色图 · 上限 ${formatCacheBytes(cache.maxBytes)}",
+            title = "封面缓存",
+            subtitle = "封面与背景图片",
             leading = { CtIcon("database", contentDescription = null, tint = LocalAppleColors.current.accent, modifier = Modifier.size(24.dp)) },
             value = when {
-                cache.clearing -> "清除中…"
-                cache.loaded -> formatCacheBytes(cache.diskBytes)
+                cache.clearing -> "正在清除…"
+                cache.loaded -> formatCacheUsage(cache.diskBytes, cache.maxBytes)
                 else -> "计算中…"
             },
         )
@@ -657,7 +666,7 @@ private fun StorageSettingsPage(state: AppleUiState, vm: AppleViewModel) {
                 )
             }
         }
-        SettingsSectionNote("仅清除本机封面缓存，不影响登录、收藏与听歌档案；歌曲边播边加载，不缓存音频文件。")
+        SettingsSectionNote("仅清除本机封面缓存，不影响登录、收藏与听歌记录；歌曲边播边加载，不缓存音频文件。")
     }
 }
 
@@ -798,13 +807,11 @@ private fun AboutSettingsPage(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier.size(56.dp).clip(MochiRoundedRectangle(18.dp))
-                    .background(Brush.linearGradient(listOf(colors.accent, colors.accentSecondary))),
-                contentAlignment = Alignment.Center,
-            ) {
-                CtText("无", style = AppleType.section.copy(fontSize = 24.sp, fontWeight = FontWeight.ExtraBold), color = colors.onAccent)
-            }
+            Image(
+                painter = painterResource(R.drawable.ic_app_icon),
+                contentDescription = "无酷图标",
+                modifier = Modifier.size(56.dp),
+            )
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 CtText("无酷", style = AppleType.cardTitle.copy(fontSize = 19.sp), color = colors.textPrimary)
@@ -892,6 +899,10 @@ private fun AboutSettingsPage(
 
 @Composable
 private fun AboutDocumentDialog(document: AboutDocument, onDismiss: () -> Unit) {
+    if (document == AboutDocument.DISCLAIMER) {
+        DisclaimerDocumentDialog(onDismiss = onDismiss)
+        return
+    }
     // Native MochiDialog: 320dp card, 24dp body padding, 48dp/14dp-inset capsule
     // button via actions, and MochiDialogScrollContent for the long document
     // with its scroll-edge fade mask.
@@ -904,7 +915,7 @@ private fun AboutDocumentDialog(document: AboutDocument, onDismiss: () -> Unit) 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (document) {
                     AboutDocument.CHANGELOG -> ChangelogContent()
-                    AboutDocument.DISCLAIMER -> DisclaimerContent()
+                    AboutDocument.DISCLAIMER -> DisclaimerDocumentBody()
                     AboutDocument.LICENSES -> LicensesContent()
                 }
             }
@@ -1000,19 +1011,6 @@ private fun ChangelogContent() {
             entry.highlights.forEach { DocBullet(it) }
         }
     }
-}
-
-private val WUKU_DISCLAIMER = listOf(
-    "无酷是非官方第三方酷狗音乐客户端，由论世先生开发与维护，与酷狗音乐及其关联公司无隶属、合作或授权关系。",
-    "歌曲、榜单、歌单、歌词、封面、热搜与账号数据均来自酷狗官方服务接口，权利归原权利人所有。",
-    "仅供个人学习、研究与技术交流，不提供破解付费权益、伪造会员或绕过授权的功能；请支持正版音乐。",
-    "使用本应用产生的直接或间接损失由使用者自行承担；如权利方认为内容不当，请联系开发者处理。",
-    "新增代码采用 MIT 许可；开源组件遵循各自许可，详见「开源组件」。",
-)
-
-@Composable
-private fun DisclaimerContent() {
-    WUKU_DISCLAIMER.forEach { DocBody(it) }
 }
 
 private val WUKU_LICENSES = listOf(

@@ -21,10 +21,28 @@ class DailyCollectionRulesTest {
 
     @Test
     fun collectionNameUsesTheRealFullDate() {
-        assertEquals("每日推荐 · 2026年12月20日", dailyCollectionTitle("20261220"))
-        assertEquals("每日推荐 · 2027年1月3日", dailyCollectionTitle("20270103"))
-        assertEquals("每日推荐 · 今日", dailyCollectionTitle(""))
-        assertEquals("每日推荐 · 今日", dailyCollectionTitle("not-a-date"))
+        assertEquals("每日歌曲推荐20261220", dailyCollectionTitle("20261220"))
+        assertEquals("每日歌曲推荐20270103", dailyCollectionTitle("20270103"))
+        assertEquals("每日歌曲推荐今日", dailyCollectionTitle(""))
+        assertEquals("每日歌曲推荐今日", dailyCollectionTitle("not-a-date"))
+    }
+
+    @Test
+    fun legacyDailyTitleStillResolvesTheCollectedPlaylist() {
+        assertEquals("每日推荐 · 2027年1月3日", dailyLegacyCollectionTitle("20270103"))
+        assertEquals(null, dailyLegacyCollectionTitle(""))
+        val legacy = LocalPlaylist(
+            id = "cloud:legacy",
+            name = "每日推荐 · 2027年1月3日",
+            songs = listOf(song("1")),
+            createdAt = 1L,
+            updatedAt = 1L,
+            remoteListId = "legacy",
+        )
+        val current = legacy.copy(id = "cloud:current", name = "每日歌曲推荐20270103")
+        assertEquals(current.id, dailyCollectionPlaylist("20270103", listOf(legacy, current))?.id)
+        assertEquals(legacy.id, dailyCollectionPlaylist("20270103", listOf(legacy))?.id)
+        assertEquals(null, dailyCollectionPlaylist("20270104", listOf(legacy)))
     }
 
     @Test

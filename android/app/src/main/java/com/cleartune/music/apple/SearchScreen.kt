@@ -222,7 +222,7 @@ private fun SearchDiscovery(
                             elevation = 3.dp,
                         )
                         GlassPillButton(
-                            label = "清除",
+                            label = "全部清除",
                             onClick = {
                                 editingHistory = false
                                 vm.clearSearchHistory()
@@ -315,7 +315,7 @@ private fun SearchDiscovery(
         listState = listState,
         modifier = Modifier
             .align(Alignment.BottomEnd)
-            .padding(end = 20.dp, bottom = scrollToTopChromeInset() + 14.dp),
+            .padding(end = ScrollToTopEndInset, bottom = scrollToTopChromeInset() + ScrollToTopChromeGap),
     )
     }
 }
@@ -738,7 +738,7 @@ private fun SearchResults(
             listState = listState,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = scrollToTopChromeInset() + 14.dp),
+                .padding(end = ScrollToTopEndInset, bottom = scrollToTopChromeInset() + ScrollToTopChromeGap),
         )
         }
     }

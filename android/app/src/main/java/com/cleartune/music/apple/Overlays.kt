@@ -3,8 +3,6 @@ package com.cleartune.music.apple
 import ui.feice.mochi.shape.MochiRoundedRectangle
 import com.cleartune.music.designsystem.rememberCtHaptics
 import ui.feice.mochi.effect.content.MochiBlurText
-import ui.feice.mochi.effect.symbol.MochiSymbolEffect
-import ui.feice.mochi.effect.symbol.mochiSymbolEffect
 import com.cleartune.music.designsystem.CtBlurText
 import com.cleartune.music.designsystem.CtShapes
 import androidx.compose.runtime.mutableIntStateOf
@@ -272,7 +270,6 @@ internal fun QueuePanelContent(state: AppleUiState, vm: AppleViewModel, modifier
                     icon = mode.iconName,
                     accessibilityLabel = "播放模式 · ${mode.label}",
                     onClick = vm::cycleQueuePlaybackMode,
-                    iconModifier = Modifier.mochiSymbolEffect(MochiSymbolEffect.Bounce(), trigger = mode),
                 )
                 if (playback.queue.isNotEmpty()) {
                     QueueToolbarButton(
@@ -335,7 +332,6 @@ private fun QueueToolbarButton(
     icon: String? = null,
     enabled: Boolean = true,
     accessibilityLabel: String? = null,
-    iconModifier: Modifier = Modifier,
 ) {
     val cs = MochiTheme.colorScheme
     val tint = if (enabled) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.45f)
@@ -360,11 +356,10 @@ private fun QueueToolbarButton(
         contentPadding = PaddingValues(horizontal = 10.dp),
     ) {
         if (icon != null) {
-            CtIcon(
+            CtMorphIcon(
                 name = icon,
-                contentDescription = null,
                 tint = tint,
-                modifier = Modifier.size(14.dp).then(iconModifier),
+                size = 14.dp,
             )
         }
         CtText(
@@ -870,5 +865,10 @@ fun AppleOverlays(
     state.qr?.let { QrLoginDialog(it, vm) }
     state.playback.alert?.let { PlaybackAlertDialog(it, vm) }
     state.libraryDialog?.let { LibraryDialogHost(it, state, vm) }
-    MochiToastBridge(toast = state.toast, onAction = vm::performToastAction)
+    FirstRunDisclaimer()
+    MochiToastBridge(
+        toast = state.toast,
+        onAction = vm::performToastAction,
+        onExpired = vm::dismissToast,
+    )
 }

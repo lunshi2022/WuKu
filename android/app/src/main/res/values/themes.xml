@@ -1,10 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.ClearTune" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#090D1B</item>
-        <item name="android:windowLightStatusBar">false</item>
+    <!--
+      无酷 launching theme (minSdk 34 → the Android 12+ SplashScreen always applies).
+      The system starting window only paints the flat brand background: the system
+      icon is transparent so the platform never upscales or masks the launcher
+      bitmap. On the first Compose frame CtBrandSplash takes over with the same
+      warm palette and its own crisp foreground mark.
+    -->
+    <style name="Theme.ClearTune.Base" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/splash_background</item>
+        <item name="android:windowSplashScreenBackground">@color/splash_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
+        <item name="android:windowSplashScreenAnimationDuration">0</item>
         <item name="android:navigationBarColor">#00000000</item>
         <item name="android:statusBarColor">#00000000</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+
+    <!-- Light system theme: dark status-bar glyphs on the warm cream splash. -->
+    <style name="Theme.ClearTune" parent="Theme.ClearTune.Base">
+        <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>

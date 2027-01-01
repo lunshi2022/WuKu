@@ -27,7 +27,7 @@ class GlassPolicyTest {
     }
 
     @Test
-    fun miniCapsuleVeilIsDenserThanTheDockGlass() {
+    fun floatingMiniAndDockShareOneBodyTint() {
         val light = GlassPalette(
             dark = false,
             background = Color(0xFFF5F0E6),
@@ -42,15 +42,13 @@ class GlassPolicyTest {
             shadow = Color.Black.copy(alpha = 0.38f),
             accent = Color(0xFF9AA6FF),
         )
-        for (finish in listOf(GlassFinish.LIQUID, GlassFinish.FROSTED)) {
-            val lightMini = miniCapsuleBodyTint(light, finish)
-            assertTrue(lightMini.alpha >= 0.6f)
-            assertTrue(lightMini.alpha > liquidBodyTint(light, finish).alpha)
-            val darkMini = miniCapsuleBodyTint(dark, finish)
-            assertTrue(darkMini.alpha >= 0.33f)
-            assertTrue(darkMini.alpha > liquidBodyTint(dark, finish).alpha)
-        }
+        // Mini capsule, dock capsule and detached search key all use this one
+        // tint; nothing layers a denser veil over the mini player.
+        assertEquals(0.34f, liquidBodyTint(light, GlassFinish.LIQUID).alpha, 0.01f)
+        assertEquals(0.085f, liquidBodyTint(dark, GlassFinish.LIQUID).alpha, 0.01f)
+        assertEquals(0.48f, liquidBodyTint(light, GlassFinish.FROSTED).alpha, 0.01f)
+        assertEquals(0.20f, liquidBodyTint(dark, GlassFinish.FROSTED).alpha, 0.01f)
         // The static fallback already draws its own near-opaque panel.
-        assertEquals(Color.Transparent, miniCapsuleBodyTint(light, GlassFinish.STATIC))
+        assertEquals(Color.Transparent, liquidBodyTint(light, GlassFinish.STATIC))
     }
 }

@@ -469,6 +469,7 @@ private fun CommentCapsuleAction(
     modifier: Modifier = Modifier,
     accent: Boolean = true,
     icon: String? = null,
+    morphIcon: Boolean = false,
     onClickLabel: String? = null,
 ) {
     val colors = LocalAppleColors.current
@@ -502,7 +503,11 @@ private fun CommentCapsuleAction(
             horizontalArrangement = Arrangement.Center,
         ) {
             if (icon != null) {
-                CtIcon(icon, contentDescription = null, tint = tinted.content, modifier = Modifier.size(13.dp))
+                if (morphIcon) {
+                    CtMorphIcon(name = icon, tint = tinted.content, size = 13.dp)
+                } else {
+                    CtIcon(icon, contentDescription = null, tint = tinted.content, modifier = Modifier.size(13.dp))
+                }
                 Spacer(Modifier.width(4.dp))
             }
             CtText(
@@ -757,6 +762,7 @@ private fun CommentRow(
                     onClick = { expanded = !expanded },
                     accent = false,
                     icon = if (expanded) "chevron-up" else "chevron-down",
+                    morphIcon = true,
                     onClickLabel = if (expanded) "收起评论" else "展开评论",
                 )
             }

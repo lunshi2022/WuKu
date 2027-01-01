@@ -74,4 +74,73 @@ internal object CommentResourceLookup {
         }
         return fallback
     }
+
+    /**
+     * Best-effort identity fields from a `/v2/get_res_privilege/lite` body.
+     * Either id may be 0 when upstream did not return it; an exact-hash row
+     * wins and the first row is used as canonical fallback.
+     */
+    fun parseTrackIdentityFields(body: JSONObject, expectedHash: String): TrackIdentity? {
+        val expected = expectedHash.trim().lowercase(Locale.ROOT)
+        val rows = body.optJSONArray("data") ?: return null
+        var fallback: TrackIdentity? = null
+        for (index in 0 until rows.length()) {
+            val row = rows.optJSONObject(index) ?: continue
+            val info = row.optJSONObject("info")
+            val audioRaw = KugouNormalize.cleanText(row.opt("album_audio_id")).ifEmpty {
+                KugouNormalize.cleanText(info?.opt("album_audio_id")).ifEmpty {
+                    KugouNormalize.cleanText(row.opt("mixsongid"))
+                }
+            }
+            val albumRaw = KugouNormalize.cleanText(row.opt("album_id")).ifEmpty {
+                KugouNormalize.cleanText(info?.opt("album_id")).ifEmpty {
+                    KugouNormalize.cleanText(row.opt("albumid"))
+                }
+            }
+            val audioId = positiveId(audioRaw) ?: 0L
+            val albumId = positiveId(albumRaw) ?: 0L
+            if (audioId <= 0L && albumId <= 0L) continue
+            val hash = KugouNormalize.cleanText(row.opt("hash")).uppercase(Locale.ROOT)
+            val identity = TrackIdentity(
+                albumId = albumId,
+                audioId = audioId,
+                hash = hash,
+            )
+            if (hash.equals(expected, ignoreCase = true)) return identity
+            if (fallback == null) fallback = identity
+        }
+        return fallback
+    }
+
+    /**
+     * Strict pair variant: both positive ids are required, otherwise null.
+     */
+    fun parseTrackIdentity(body: JSONObject, expectedHash: String): TrackIdentity? =
+        parseTrackIdentityFields(body, expectedHash)?.takeIf { it.isComplete }
+
+    /**
+     * Extract album/audio ids and standard hash from an official
+     * `/kmr/v2/audio` row (`base` + `audio_info` + `album_info` shape).
+     */
+    fun parseKrmAudioIdentity(body: JSONObject): TrackIdentity? {
+        val rows = body.optJSONArray("data") ?: return null
+        val row = rows.optJSONObject(0) ?: return null
+        val song = KugouNormalize.normalizeSong(row)
+        val albumId = positiveId(song.optString("albumId")) ?: 0L
+        val audioId = positiveId(song.optString("audioId")) ?: 0L
+        val hash = song.optString("hash").trim().uppercase(Locale.ROOT)
+        if (albumId <= 0L && audioId <= 0L && hash.isEmpty()) return null
+        return TrackIdentity(albumId = albumId, audioId = audioId, hash = hash)
+    }
+
+    private fun positiveId(raw: String): Long? = raw.trim().toLongOrNull()?.takeIf { it > 0L }
+}
+
+/** Official positive ids required by `cloudlist.service` track writes. */
+internal data class TrackIdentity(
+    val albumId: Long,
+    val audioId: Long,
+    val hash: String = "",
+) {
+    val isComplete: Boolean get() = albumId > 0L && audioId > 0L
 }

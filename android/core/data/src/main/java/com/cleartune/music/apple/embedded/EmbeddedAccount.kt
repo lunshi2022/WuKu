@@ -239,68 +239,6 @@ internal fun EmbeddedBackend.accountListenRankingRaw(type: Int, liteP: Boolean =
     )
 }
 
-internal fun EmbeddedBackend.accountHistoryRaw(bp: String? = null): KugouResponse {
-    val cookie = authenticatedCookie()
-    val data = JSONObject().apply {
-        put("token", cookie["token"].orEmpty())
-        put("userid", cookie["userid"].orEmpty().toLongOrNull() ?: 0L)
-        put("source_classify", "app")
-        put("to_subdivide_sr", 1)
-        if (!bp.isNullOrBlank()) put("bp", bp)
-    }
-    return call(
-        KugouRequest(
-            method = "POST",
-            path = "/playhistory/v1/get_songs",
-            data = data,
-            cookie = cookie,
-            sendCookieHeader = true,
-        ),
-    )
-}
-
-/**
- * Official account play history (`/playhistory/v1/get_songs`), read-only.
- * Each row carries the real song info plus `ot` (play start seconds) and `pc`
- * (play count, when upstream provides it). Paging continues from `bp`.
- */
-internal fun EmbeddedBackend.accountPlayHistory(bp: String? = null): JSONObject {
-    var response = accountHistoryRaw(bp)
-    if (sessionExpired(response.body) && refreshAccountToken()) response = accountHistoryRaw(bp)
-    val body = accountAssertOk(response.body, "官方播放历史")
-    val data = body.optJSONObject("data") ?: JSONObject()
-    val rawRows = data.optJSONArray("songs")
-        ?: data.optJSONArray("info")
-        ?: data.optJSONArray("list")
-        ?: JSONArray()
-    val songs = JSONArray()
-    for (index in 0 until rawRows.length()) {
-        val rawRow = rawRows.optJSONObject(index) ?: continue
-        val merged = KugouNormalize.mergeNestedInfo(rawRow)
-        val song = KugouNormalize.normalizeSong(merged)
-        val playedAt = KugouNormalize.toSafeLong(
-            KugouNormalize.pick(rawRow, "ot", "play_time", "time") ?: merged.opt("ot"),
-            0L,
-        )
-        val playCount = KugouNormalize.toSafeInt(KugouNormalize.pick(merged, "pc", "play_count", "count"), 1).coerceAtLeast(1)
-        song.put("playedAtSec", playedAt)
-        song.put("playCount", playCount)
-        if (song.optString("hash").isNotEmpty() || song.optString("title") != "未知歌曲") songs.put(song)
-    }
-    val rawBp = data.opt("bp") ?: body.opt("bp")
-    val nextBp = when (rawBp) {
-        is String -> rawBp
-        is Number -> rawBp.toString()
-        else -> ""
-    }
-    val hasMore = (KugouNormalize.truthy(data.opt("has_more")) || data.opt("has_more") == 1) && songs.length() > 0 && nextBp.isNotBlank()
-    return JSONObject().apply {
-        put("songs", songs)
-        put("bp", nextBp)
-        put("hasMore", hasMore)
-        put("total", KugouNormalize.toSafeInt(data.opt("total"), songs.length()).coerceAtLeast(songs.length()))
-    }
-}
 
 /** Standard-profile account profile request; also carries the official listening level and total minutes. */
 internal fun EmbeddedBackend.accountMyInfoRaw(cookie: Map<String, String>): KugouResponse {
@@ -693,6 +631,118 @@ internal fun EmbeddedBackend.accountAddPlaylist(
         ),
     )
     return assertAccountWrite(response, "创建歌单")
+}
+
+/** Hash / mix id → resolved official `(hash, albumId, album_audio_id)` for cloud writes. */
+private val trackIdentityCache = ConcurrentHashMap<String, TrackIdentity>()
+
+/**
+ * Resolves the official track identity (`hash` + `album_id` +
+ * `album_audio_id`) that `cloudlist.service` requires for `add_song`. Some
+ * official listening-ranking rows and older local favourites omit one of these
+ * fields. Missing fields are looked up from the real audio hash via the
+ * media-store privilege endpoint, and any still-missing album/hash fields from
+ * `/kmr/v2/audio` by `album_audio_id`; no id is ever invented. When nothing can
+ * be resolved the returned object carries 0/empty fields and the caller
+ * reports `TRACK_IDENTITY_INCOMPLETE`.
+ */
+internal fun EmbeddedBackend.accountResolveTrackIdentity(
+    hash: String,
+    albumId: Long,
+    audioId: Long,
+): JSONObject {
+    var resolvedHash = hash.trim()
+    var resolvedAlbum = albumId.takeIf { it > 0L } ?: 0L
+    var resolvedAudio = audioId.takeIf { it > 0L } ?: 0L
+    if (resolvedHash.isNotEmpty() && resolvedAlbum > 0L && resolvedAudio > 0L) {
+        return identityJson(resolvedHash, resolvedAlbum, resolvedAudio)
+    }
+    val cacheKey = when {
+        resolvedHash.isNotEmpty() -> "H:${resolvedHash.uppercase(Locale.ROOT)}"
+        resolvedAudio > 0L -> "M:$resolvedAudio"
+        resolvedAlbum > 0L -> "A:$resolvedAlbum"
+        else -> ""
+    }
+    if (cacheKey.isNotEmpty()) {
+        trackIdentityCache[cacheKey]?.takeIf { it.isComplete }?.let { return identityJson(it) }
+    }
+    var lookupError: ApiException? = null
+    if (resolvedHash.isNotEmpty()) {
+        val privilege = lookupPrivilegeIdentity(resolvedHash).getOrElse { error ->
+            lookupError = error as? ApiException
+            null
+        }
+        if (privilege != null) {
+            if (resolvedAlbum <= 0L && privilege.albumId > 0L) resolvedAlbum = privilege.albumId
+            if (resolvedAudio <= 0L && privilege.audioId > 0L) resolvedAudio = privilege.audioId
+        }
+    }
+    if ((resolvedAlbum <= 0L || resolvedHash.isEmpty()) && resolvedAudio > 0L) {
+        val krm = lookupKrmAudioIdentity(resolvedAudio).getOrElse { error ->
+            if (lookupError == null) lookupError = error as? ApiException
+            null
+        }
+        if (krm != null) {
+            if (resolvedAlbum <= 0L && krm.albumId > 0L) resolvedAlbum = krm.albumId
+            if (resolvedHash.isEmpty() && krm.hash.isNotEmpty()) resolvedHash = krm.hash
+        }
+    }
+    if (resolvedHash.isEmpty() || resolvedAlbum <= 0L || resolvedAudio <= 0L) {
+        if (lookupError != null && resolvedAudio <= 0L && resolvedHash.isNotEmpty()) throw lookupError!!
+        throw ApiException("这首歌缺少完整的酷狗曲目身份，请重新搜索或打开歌曲后再保存到账号。", "TRACK_IDENTITY_INCOMPLETE", 422)
+    }
+    val identity = TrackIdentity(albumId = resolvedAlbum, audioId = resolvedAudio, hash = resolvedHash.uppercase(Locale.ROOT))
+    if (trackIdentityCache.size > 512) trackIdentityCache.clear()
+    if (cacheKey.isNotEmpty()) trackIdentityCache[cacheKey] = identity
+    return identityJson(identity)
+}
+
+private fun identityJson(identity: TrackIdentity): JSONObject =
+    identityJson(identity.hash, identity.albumId, identity.audioId)
+
+private fun identityJson(hash: String, albumId: Long, audioId: Long): JSONObject = JSONObject().apply {
+    put("hash", hash)
+    put("albumId", albumId)
+    put("audioId", audioId)
+}
+
+private fun EmbeddedBackend.lookupPrivilegeIdentity(hash: String): Result<TrackIdentity?> = runCatching {
+    val request = CommentResourceLookup.buildRequest(hash, requestCookie()) ?: return@runCatching null
+    val response = call(request)
+    if (response.httpStatus !in 200..299) {
+        throw ApiException("酷狗曲库暂时无法确认这首歌的身份，请稍后重试。", "TRACK_IDENTITY_LOOKUP_FAILED", 502)
+    }
+    val body = assertOk(response.body, "track identity")
+    val err = KugouNormalize.numberValue(body.opt("err_code"))
+    val status = KugouNormalize.numberValue(body.opt("status"))
+    if ((err != null && err != 0.0) || (status != null && status != 1.0)) {
+        throw ApiException("酷狗曲库暂时无法确认这首歌的身份，请稍后重试。", "TRACK_IDENTITY_LOOKUP_FAILED", 502)
+    }
+    CommentResourceLookup.parseTrackIdentityFields(body, hash)
+}
+
+private fun EmbeddedBackend.lookupKrmAudioIdentity(albumAudioId: Long): Result<TrackIdentity?> = runCatching {
+    val data = JSONObject().apply {
+        put(
+            "data",
+            JSONArray().put(JSONObject().put("entity_id", albumAudioId)),
+        )
+        put("fields", "base,audio_info,album_info")
+    }
+    val response = call(
+        KugouRequest(
+            path = "/kmr/v2/audio",
+            method = "POST",
+            data = data,
+            cookie = requestCookie(),
+            headers = linkedMapOf("x-router" to "openapi.kugou.com", "kg-tid" to "238"),
+        ),
+    )
+    if (response.httpStatus !in 200..299) {
+        throw ApiException("酷狗曲库暂时无法确认这首歌的身份，请稍后重试。", "TRACK_IDENTITY_LOOKUP_FAILED", 502)
+    }
+    val body = assertOk(response.body, "audio identity")
+    CommentResourceLookup.parseKrmAudioIdentity(body)
 }
 
 internal fun EmbeddedBackend.accountAddTrack(

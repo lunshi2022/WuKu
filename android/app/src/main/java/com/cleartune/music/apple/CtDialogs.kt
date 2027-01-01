@@ -40,6 +40,7 @@ internal fun AppleDialog(
                         AppleDialogActionTone.Destructive -> MochiDialogActionRole.Destructive
                     },
                     onClick = spec.onClick,
+                    holdToConfirm = spec.holdToConfirm,
                 )
             }.toTypedArray(),
         )
@@ -64,4 +65,5 @@ internal class AppleDialogActionSpec(
     val text: String,
     val onClick: () -> Unit = {},
     val tone: AppleDialogActionTone = AppleDialogActionTone.Neutral,
+    val holdToConfirm: Boolean = false,
 )

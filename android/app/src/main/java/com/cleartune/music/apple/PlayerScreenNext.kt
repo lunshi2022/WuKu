@@ -103,8 +103,8 @@ import ui.feice.mochi.basic.MochiButtonDefaults
 import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiIconButton
 import ui.feice.mochi.basic.MochiPopoverBox
-import ui.feice.mochi.effect.content.MochiBlurCrossfade
 import ui.feice.mochi.effect.content.MochiMorphIcon
+import ui.feice.mochi.effect.content.MochiMorphIconDefaults
 import ui.feice.mochi.effect.symbol.MochiSymbolEffect
 import ui.feice.mochi.effect.symbol.mochiSymbolEffect
 import ui.feice.mochi.icons.MochiIconStyle
@@ -615,7 +615,7 @@ private fun PortraitMeloXStage(
                 },
                 onArtistClick = { vm.openArtistFromPlayer(song) },
                 onFavorite = { vm.toggleFavorite(song) },
-                more = { SongMenuButton(song, state, vm, buttonSize = 36.dp, iconSize = 20.dp, iconTint = MeloXWhite.copy(alpha = 0.96f), buttonColor = MeloXWhite.copy(alpha = 0.13f)) },
+                more = { SongMenuButton(song, state, vm, buttonSize = 36.dp, iconSize = 20.dp, iconTint = MeloXWhite.copy(alpha = 0.96f), buttonColor = MeloXWhite.copy(alpha = MeloXStage.actionFillAlpha)) },
                 modifier = Modifier
                     .matchParentSize()
                     .graphicsLayer {
@@ -856,7 +856,7 @@ private fun MeloXArtworkPage(
                 ) {
                     CtHeartIcon(
                         filled = isFavorite,
-                        tint = colors.favorite.copy(alpha = if (favoritePending) 0.42f else 0.96f),
+                        tint = colors.favorite.copy(alpha = 0.96f),
                         size = 19.dp,
                     )
                 }
@@ -891,7 +891,7 @@ private fun MeloXMoreButton(
         buttonSize = 36.dp,
         iconSize = 20.dp,
         iconTint = MeloXWhite.copy(alpha = 0.96f),
-        buttonColor = MeloXWhite.copy(alpha = 0.13f),
+        buttonColor = MeloXWhite.copy(alpha = MeloXStage.actionFillAlpha),
         enabled = enabled,
     )
 }
@@ -905,19 +905,22 @@ private fun MeloXCircleActionButton(
     size: Dp = 36.dp,
     content: @Composable () -> Unit,
 ) {
-    // Mochi glass icon button (control glass material) with the player's
-    // translucent white tint: press/grow/glow/haptics/spring and the solid
-    // fallback all come from the library instead of a local circle copy.
-    val glassColors = MochiButtonDefaults.colors(MochiButtonStyle.Glass).copy(
-        container = MeloXWhite.copy(alpha = 0.13f),
+    // Same plain translucent circle as SongMenuButton's "⋯" trigger (Tonal
+    // style + MeloXStage.actionFillAlpha white container), so heart / "Aa" /
+    // "⋯" read as one family instead of mixing a glass-material rim with a
+    // flat fill.
+    val buttonColors = MochiButtonDefaults.colors(MochiButtonStyle.Tonal).copy(
+        container = MeloXWhite.copy(alpha = MeloXStage.actionFillAlpha),
         content = MeloXWhite.copy(alpha = 0.96f),
+        pressedContainer = MeloXWhite.copy(alpha = 0.20f),
+        glow = MeloXWhite.copy(alpha = 0.12f),
     )
     MochiIconButton(
         onClick = onClick,
         modifier = modifier.semantics { this.contentDescription = contentDescription },
         enabled = enabled,
-        style = MochiButtonStyle.Glass,
-        colors = glassColors,
+        style = MochiButtonStyle.Tonal,
+        colors = buttonColors,
         size = size,
         content = content,
     )
@@ -1062,7 +1065,7 @@ private fun MeloXLyricsPage(
             ) {
                 CtHeartIcon(
                     filled = isFavorite,
-                    tint = colors.favorite.copy(alpha = if (favoritePending) 0.42f else 0.96f),
+                    tint = colors.favorite.copy(alpha = 0.96f),
                     size = 19.dp,
                 )
             }
@@ -1190,7 +1193,7 @@ private fun WideMeloXStage(
                         ) {
                             CtHeartIcon(
                                 filled = isFavorite,
-                                tint = colors.favorite.copy(alpha = if (favoritePending) 0.42f else 0.96f),
+                                tint = colors.favorite.copy(alpha = 0.96f),
                                 size = 18.dp,
                             )
                         }
@@ -1712,25 +1715,64 @@ private fun MeloXPlayPauseButton(
         isPlaying -> "暂停"
         else -> "播放"
     }
+    // No press grow / follow / spring-back on the transport glyph: Mochi's
+    // default 1.08× press scale + 4dp follow + under-damped release makes the
+    // icon "弹一下" on every tap, which fights the in-place glyph morph. Keep
+    // only the press glow and haptics so play↔pause reads as one continuous
+    // change. 44dp+ hit target is unchanged.
+    val steadyPress = remember { MochiButtonDefaults.behavior(pressScale = 1f, follow = 0.dp) }
     MochiIconButton(
         onClick = onClick,
         modifier = Modifier.semantics { this.contentDescription = description },
         style = MochiButtonStyle.Text,
         colors = MeloXTextButtonColors(MeloXWhite),
         size = buttonSize,
+        behavior = steadyPress,
     ) {
-        if (buffering) {
-            ui.feice.mochi.basic.MochiActivityIndicator(
-                size = glyphSize * 0.68f,
-                color = MeloXWhite,
-            )
-        } else {
+        // The morph stays composed even while buffering paints the spinner on
+        // top: unmounting it for a short buffering phase reset the morph state,
+        // so resuming from pause popped straight to the pause glyph instead of
+        // morphing play→pause. Keep the spinner latched until playback actually
+        // starts too, so the Ready→Playing callback pair cannot flash a bare
+        // play glyph between spinner and morph.
+        var spinnerLatched by remember { mutableStateOf(buffering) }
+        LaunchedEffect(buffering, isPlaying, playback.error != null) {
+            when {
+                buffering -> spinnerLatched = true
+                isPlaying || playback.error != null -> spinnerLatched = false
+                spinnerLatched -> {
+                    delay(160)
+                    spinnerLatched = false
+                }
+            }
+        }
+        val spinnerVisible = (buffering || spinnerLatched) && !isPlaying && playback.error == null
+        val playOffset by animateFloatAsState(
+            targetValue = if (isPlaying) 0f else 1f,
+            animationSpec = MochiMorphIconDefaults.Spring,
+            label = "meloxPlayGlyphOffset",
+        )
+        Box(contentAlignment = Alignment.Center) {
+            // Same magic-replace icon morph as Mochi's icon demo ("换一个"):
+            // play (filled triangle) and pause (two bars) pair their contours
+            // and morph in place with a mid-blur. The 1.2dp optical offset for
+            // the play glyph rides the same spring so it never jumps at the
+            // start of the morph.
             MochiMorphIcon(
                 icon = rememberCtIcon(if (isPlaying) "pause" else "play", MochiIconStyle.Filled),
                 tint = MeloXWhite,
                 size = glyphSize,
-                modifier = Modifier.graphicsLayer { if (!isPlaying) translationX = 1.2.dp.toPx() },
+                modifier = Modifier.graphicsLayer {
+                    translationX = playOffset * 1.2.dp.toPx()
+                    alpha = if (spinnerVisible) 0f else 1f
+                },
             )
+            if (spinnerVisible) {
+                ui.feice.mochi.basic.MochiActivityIndicator(
+                    size = glyphSize * 0.68f,
+                    color = MeloXWhite,
+                )
+            }
         }
     }
 }
@@ -1754,24 +1796,17 @@ private fun MeloXVolumeRow(
             onClick = { onWake(); vm.toggleSystemMute() },
             modifier = Modifier
                 .size(44.dp)
-                .mochiSymbolEffect(MochiSymbolEffect.Bounce(), trigger = volume.audible)
                 .semantics { contentDescription = if (volume.audible) "静音" else "恢复音量" },
             enabled = enabled,
             style = MochiButtonStyle.Text,
             colors = MeloXTextButtonColors(MeloXWhite.copy(alpha = if (enabled) 0.60f else 0.30f)),
             size = 44.dp,
         ) {
-            MochiBlurCrossfade(
-                targetState = volume.audible,
-                contentAlignment = Alignment.Center,
-            ) { audible ->
-                CtIcon(
-                    name = if (audible) "volume-1" else "volume-x",
-                    contentDescription = null,
-                    tint = MeloXWhite.copy(alpha = if (enabled) 0.60f else 0.30f),
-                    modifier = Modifier.size(if (compact) 17.dp else 20.dp),
-                )
-            }
+            CtMorphIcon(
+                name = if (volume.audible) "volume-1" else "volume-x",
+                tint = MeloXWhite.copy(alpha = if (enabled) 0.60f else 0.30f),
+                size = if (compact) 17.dp else 20.dp,
+            )
         }
         Spacer(Modifier.width(2.dp))
         CtCapsuleSlider(
@@ -1787,6 +1822,8 @@ private fun MeloXVolumeRow(
             onDragEnd = { draft = null },
             modifier = Modifier.weight(1f).padding(horizontal = 2.dp),
             showThumb = false,
+            activeColor = MeloXWhite.copy(alpha = 0.96f),
+            inactiveColor = MeloXWhite.copy(alpha = 0.22f),
         )
         Spacer(Modifier.width(2.dp))
         MochiIconButton(
@@ -1970,11 +2007,10 @@ private fun MeloXPageButton(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                CtIcon(
-                    badgeName,
-                    contentDescription = null,
+                CtMorphIcon(
+                    name = badgeName,
                     tint = if (selected) MeloXWhite.copy(alpha = 0.90f) else MeloXInk.copy(alpha = 0.80f),
-                    modifier = Modifier.size(11.dp),
+                    size = 11.dp,
                 )
             }
         }

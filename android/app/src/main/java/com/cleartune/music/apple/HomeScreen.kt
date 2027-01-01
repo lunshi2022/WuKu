@@ -104,6 +104,35 @@ fun ListenNowScreen(state: AppleUiState, vm: AppleViewModel) {
                         }
                     }
                 }
+            } else {
+                val browse = state.browse
+                val loading = state.browseLoading || state.browseRefreshing ||
+                    (browse == null && state.browseError == null)
+                val playlistsFailed = BrowseFeedRules.playlistsFailed(browse)
+                when {
+                    loading -> {
+                        item(key = "exclusive_header") {
+                            SectionHeader(title = "专属推荐", inset = 0.dp)
+                        }
+                        item(key = "exclusive_loading") {
+                            PlaylistGridSkeleton()
+                        }
+                    }
+                    playlistsFailed -> {
+                        item(key = "exclusive_header") {
+                            SectionHeader(title = "专属推荐", inset = 0.dp)
+                        }
+                        item(key = "exclusive_error") {
+                            AppleErrorState(
+                                state.browseError ?: "专属推荐加载失败，请检查网络后重试。",
+                                onRetry = vm::refreshBrowse,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                        }
+                    }
+                    // Upstream genuinely returned no recommended playlists: keep the section hidden.
+                    else -> Unit
+                }
             }
         } else {
             item(key = "home_status") {
@@ -165,7 +194,7 @@ private fun HomeFeatureRow(
         })
     }
     if (dailyFeature == null) {
-        HomeLoadingSkeleton()
+        HomeFeatureTilesSkeleton()
         return
     }
     Row(
@@ -333,29 +362,107 @@ private fun FeatureTileLoading(modifier: Modifier = Modifier, label: String) {
     }
 }
 
-/** Home/list loading placeholder built from MochiSkeleton blocks. */
+/** Home loading placeholder mirroring the whole real layout: greeting, feature tiles, section header and playlist grid. */
 @Composable
 private fun HomeLoadingSkeleton() {
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            repeat(2) {
-                MochiSkeleton(
-                    loading = true,
-                    modifier = Modifier.weight(1f).aspectRatio(0.82f),
-                    shape = MochiRoundedRectangle(28.dp),
-                ) {}
-            }
-        }
         MochiSkeleton(
             loading = true,
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-            shape = MochiRoundedRectangle(26.dp),
-        ) {
-            CtText("正在同步今日推荐…", style = AppleType.caption)
+            modifier = Modifier.width(148.dp).height(16.dp),
+            shape = MochiRoundedRectangle(8.dp),
+        ) {}
+        HomeFeatureTilesSkeleton()
+        Spacer(Modifier.height(6.dp))
+        MochiSkeleton(
+            loading = true,
+            modifier = Modifier.width(96.dp).height(24.dp),
+            shape = MochiRoundedRectangle(10.dp),
+        ) {}
+        PlaylistGridSkeleton()
+    }
+}
+
+@Composable
+private fun PlaylistGridSkeleton() {
+    Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
+        repeat(2) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                repeat(2) {
+                    PlaylistGridCardSkeleton(Modifier.weight(1f))
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun HomeFeatureTilesSkeleton() {
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        repeat(2) {
+            HomeFeatureTileSkeleton(Modifier.weight(1f))
+        }
+    }
+}
+
+/** Same geometry as [FeatureTile] while the daily batch is still loading. */
+@Composable
+private fun HomeFeatureTileSkeleton(modifier: Modifier = Modifier) {
+    val colors = LocalAppleColors.current
+    Column(
+        modifier = modifier.clip(MochiRoundedRectangle(28.dp)).background(colors.surface).padding(10.dp),
+    ) {
+        MochiSkeleton(
+            loading = true,
+            modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+            shape = MochiRoundedRectangle(21.dp),
+        ) {}
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 5.dp, end = 1.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                MochiSkeleton(
+                    loading = true,
+                    modifier = Modifier.width(64.dp).height(12.dp),
+                    shape = MochiRoundedRectangle(6.dp),
+                ) {}
+                Spacer(Modifier.height(6.dp))
+                MochiSkeleton(
+                    loading = true,
+                    modifier = Modifier.fillMaxWidth().height(20.dp),
+                    shape = MochiRoundedRectangle(8.dp),
+                ) {}
+            }
+            Spacer(Modifier.size(39.dp))
+        }
+    }
+}
+
+/** Same geometry as [PlaylistGridCard] while the exclusive-recommendation grid is loading. */
+@Composable
+private fun PlaylistGridCardSkeleton(modifier: Modifier = Modifier) {
+    Column(modifier = modifier) {
+        MochiSkeleton(
+            loading = true,
+            modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+            shape = MochiRoundedRectangle(20.dp),
+        ) {}
+        Spacer(Modifier.height(9.dp))
+        MochiSkeleton(
+            loading = true,
+            modifier = Modifier.fillMaxWidth(0.82f).height(15.dp),
+            shape = MochiRoundedRectangle(7.dp),
+        ) {}
+        Spacer(Modifier.height(6.dp))
+        MochiSkeleton(
+            loading = true,
+            modifier = Modifier.fillMaxWidth(0.55f).height(15.dp),
+            shape = MochiRoundedRectangle(7.dp),
+        ) {}
     }
 }
 

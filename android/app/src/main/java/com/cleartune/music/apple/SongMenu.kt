@@ -1,11 +1,15 @@
 package com.cleartune.music.apple
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
@@ -143,33 +147,54 @@ internal fun SongMenuButton(
             }
         }.toPersistentList()
     }
+    val triggerColor = buttonColor ?: MochiButtonDefaults.colors(MochiButtonStyle.Tonal).container
+    // MochiDropdown composites a semi-transparent button colour onto its panel
+    // colour to keep the drop-shadow/overlay morph opaque. On the player the
+    // trigger is meant to stay 13% translucent white over the live backdrop
+    // (same as the neighbouring heart/Aa buttons), so draw that circle here
+    // and let the dropdown own only the glyph + menu.
+    val translucentTrigger = triggerColor.alpha > 0f && triggerColor.alpha < 1f
     val dropdownColors: MochiDropdownColors = MochiDropdownDefaults.iconDropdownColors(
-        buttonColor = buttonColor ?: MochiButtonDefaults.colors(MochiButtonStyle.Tonal).container,
+        buttonColor = if (translucentTrigger) Color.Transparent else triggerColor,
         buttonContentColor = iconTint ?: MochiTheme.colorScheme.onSurface,
     )
-    MochiIconDropdown(
-        expanded = expanded,
-        onExpandedChange = { expanded = it },
-        items = items,
-        onItemClick = { },
-        modifier = modifier,
-        enabled = enabled,
-        selectedIndex = -1,
-        colors = dropdownColors,
-        behavior = MochiDropdownDefaults.iconBehavior(),
-        physics = MochiDropdownDefaults.physics(),
-        menuWidth = menuWidth,
-        size = buttonSize,
-        onClick = onClick,
-        icon = {
-            MochiLucideIcon(
-                name = iconName,
-                contentDescription = "更多操作",
-                tint = iconTint ?: LocalContentColor.current,
-                modifier = Modifier.size(iconSize),
+    val dropdown: @Composable (Modifier) -> Unit = { dropdownModifier ->
+        MochiIconDropdown(
+            expanded = expanded,
+            onExpandedChange = { expanded = it },
+            items = items,
+            onItemClick = { },
+            modifier = dropdownModifier,
+            enabled = enabled,
+            selectedIndex = -1,
+            colors = dropdownColors,
+            behavior = MochiDropdownDefaults.iconBehavior(),
+            physics = MochiDropdownDefaults.physics(),
+            menuWidth = menuWidth,
+            size = buttonSize,
+            onClick = onClick,
+            icon = {
+                MochiLucideIcon(
+                    name = iconName,
+                    contentDescription = "更多操作",
+                    tint = iconTint ?: LocalContentColor.current,
+                    modifier = Modifier.size(iconSize),
+                )
+            },
+        )
+    }
+    if (translucentTrigger) {
+        Box(modifier = modifier.size(buttonSize), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(triggerColor, CircleShape),
             )
-        },
-    )
+            dropdown(Modifier)
+        }
+    } else {
+        dropdown(modifier)
+    }
 }
 
 private fun List<ui.feice.mochi.basic.MochiItem>.toPersistentList(): ImmutableList<ui.feice.mochi.basic.MochiItem> = persistentListOf(*toTypedArray())

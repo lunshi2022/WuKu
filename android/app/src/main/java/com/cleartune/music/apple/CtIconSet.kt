@@ -46,6 +46,30 @@ internal fun CtIcon(
 }
 
 /**
+ * In-place morph between two Mochi vectors using the same magic-replace
+ * effect as the icon demo's "换一个" ([MochiMorphIcon]): contour-paired spring
+ * plus a mid-transition blur. Keep the call site stable when [name] or [style]
+ * changes (same composition slot) so the morph has a previous shape to leave.
+ * Callers own semantics and the click target.
+ */
+@Composable
+internal fun CtMorphIcon(
+    name: String,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    size: Dp = 24.dp,
+    style: MochiIconStyle = MochiIconStyle.Outline,
+) {
+    val vector = rememberCtIcon(name = name, style = style)
+    MochiMorphIcon(
+        icon = vector,
+        tint = tint,
+        size = size,
+        modifier = modifier,
+    )
+}
+
+/**
  * Heart that morphs between Mochi's outline and filled "heart" vectors with
  * the magic-replace icon effect (contour-paired spring + mid-blur) and plays
  * Mochi's symbol bounce when it becomes filled. The caller keeps the click

@@ -1,11 +1,22 @@
 package com.cleartune.music.apple
 
 import ui.feice.mochi.shape.MochiRoundedRectangle
+import ui.feice.mochi.effect.glass.MochiBackdrop
+import ui.feice.mochi.effect.glass.MochiGlassSurface
+import ui.feice.mochi.effect.glass.mochiBackdropSource
+import ui.feice.mochi.effect.glass.rememberMochiBarBackdrop
+import ui.feice.mochi.theme.MochiTheme
 import com.cleartune.music.designsystem.CtDefaults
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationEndReason
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.widthIn
@@ -40,7 +51,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,7 +74,6 @@ import java.util.Locale
 import kotlinx.coroutines.flow.first
 
 private const val OFFICIAL_RANKING_QUEUE_TITLE = "酷狗累计听歌榜"
-private const val OFFICIAL_HISTORY_QUEUE_TITLE = "官方播放历史"
 
 private enum class MeTab(val label: String) {
     OFFICIAL("官方账号"),
@@ -67,19 +84,23 @@ private enum class MeTab(val label: String) {
 fun PersonalCenterOverlay(state: AppleUiState, vm: AppleViewModel) {
     // This overlay covers the current tab, so it paints the same opaque fluid
     // wash as the root atmosphere instead of letting the page underneath bleed
-    // through the glass cards.
+    // through the glass cards. The wash is also recorded as the bar/header
+    // backdrop so the Mochi bar buttons and pinned tab strip sample the real
+    // fluid atmosphere instead of falling back to a flat washTop circle.
+    val barBackdrop = rememberMochiBarBackdrop(rememberCtBarBackground())
     Box(modifier = Modifier.fillMaxSize()) {
-        CtFluidBackdrop(state)
+        Box(modifier = Modifier.fillMaxSize().mochiBackdropSource(barBackdrop)) {
+            CtFluidBackdrop(state)
+        }
         when {
-            state.personal.officialHistoryOpen -> OfficialHistoryView(state, vm)
             state.personal.officialRankingOpen -> OfficialRankingView(state, vm)
-            else -> PersonalCenterMain(state, vm)
+            else -> PersonalCenterMain(state, vm, barBackdrop)
         }
     }
 }
 
 @Composable
-private fun MeTopBar(vm: AppleViewModel) {
+private fun MeTopBar(vm: AppleViewModel, backdrop: MochiBackdrop?) {
     ui.feice.mochi.navigation.MochiTitleBar(
         title = "我的",
         subtitle = "账号与声音档案",
@@ -94,6 +115,7 @@ private fun MeTopBar(vm: AppleViewModel) {
         },
         background = rememberCtBarBackground(),
         backgroundProgress = { 0f },
+        backdrop = backdrop,
     )
 }
 
@@ -178,23 +200,32 @@ private fun MeHeroCard(state: AppleUiState, vm: AppleViewModel, onLogoutClick: (
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PersonalCenterMain(state: AppleUiState, vm: AppleViewModel) {
+private fun PersonalCenterMain(state: AppleUiState, vm: AppleViewModel, backdrop: MochiBackdrop?) {
     val colors = LocalAppleColors.current
     val tabs = MeTab.entries
     var tab by remember { mutableStateOf(MeTab.OFFICIAL) }
     var confirmLogout by remember { mutableStateOf(false) }
-    var confirmClear by remember { mutableStateOf(false) }
+    var localCleared by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    // A new real playback ends the transient 「已清空」 confirmation state.
+    LaunchedEffect(state.personal.local.totalMs > 0L) {
+        if (state.personal.local.totalMs > 0L) localCleared = false
+    }
     // Only the compact top bar stays fixed. The hero card scrolls away with the page and
     // the tab bar sticks beneath the top bar, so most of the screen is never pinned chrome.
     val tabsPinned by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
+    val pinAlpha by animateFloatAsState(
+        targetValue = if (tabsPinned) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "meTabsPinBackground",
+    )
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     Column(
         modifier = Modifier
             .widthIn(max = CtDefaults.maxContentWidth)
             .fillMaxSize(),
     ) {
-        MeTopBar(vm)
+        MeTopBar(vm, backdrop)
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(
             state = listState,
@@ -205,23 +236,49 @@ private fun PersonalCenterMain(state: AppleUiState, vm: AppleViewModel) {
                 MeHeroCard(state, vm, onLogoutClick = { confirmLogout = true })
             }
             stickyHeader(key = "me_tabs") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(if (tabsPinned) colors.washTop else Color.Transparent)
-                        .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 10.dp),
-                ) {
-                    MochiSegmented(
-                        options = tabs.map { it to it.label },
-                        selected = tab,
-                        onSelect = { tab = it },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                val glassMaterial = MochiTheme.materials.controlGlass?.copy(
+                    adaptive = false,
+                    tint = colors.washTop.copy(alpha = if (colors.dark) 0.38f else 0.48f),
+                )
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    if (pinAlpha > 0f) {
+                        val pinnedSurface = Modifier.matchParentSize().graphicsLayer { alpha = pinAlpha }
+                        if (glassMaterial != null && backdrop != null) {
+                            MochiGlassSurface(
+                                modifier = pinnedSurface,
+                                material = glassMaterial,
+                                backdrop = backdrop,
+                                cornerRadius = 0.dp,
+                            ) {}
+                        } else {
+                            Box(pinnedSurface.background(colors.washTop))
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 10.dp),
+                    ) {
+                        MochiSegmented(
+                            options = tabs.map { it to it.label },
+                            selected = tab,
+                            onSelect = { tab = it },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             }
             when (tab) {
                 MeTab.OFFICIAL -> officialItems(state, vm)
-                MeTab.LOCAL -> localItems(state, vm, onClearClick = { confirmClear = true })
+                MeTab.LOCAL -> localItems(
+                    state = state,
+                    vm = vm,
+                    cleared = localCleared,
+                    onClear = {
+                        vm.clearLocalListeningArchive()
+                        localCleared = true
+                    },
+                )
             }
         }
         ScrollToTopOverlay(
@@ -229,7 +286,7 @@ private fun PersonalCenterMain(state: AppleUiState, vm: AppleViewModel) {
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
-                .padding(end = 20.dp, bottom = 16.dp),
+                .padding(end = ScrollToTopEndInset, bottom = 16.dp),
         )
         }
     }
@@ -244,19 +301,6 @@ private fun PersonalCenterMain(state: AppleUiState, vm: AppleViewModel) {
             onConfirm = {
                 confirmLogout = false
                 vm.logout()
-            },
-        )
-    }
-    if (confirmClear) {
-        ConfirmDialog(
-            title = "清空本机听歌记录？",
-            message = "只会清除无酷在这台设备上的真实收听统计，不会影响酷狗账号中的官方数据，也不会影响已收藏的歌曲与歌单。",
-            confirmLabel = "清空记录",
-            destructive = true,
-            onDismiss = { confirmClear = false },
-            onConfirm = {
-                confirmClear = false
-                vm.clearLocalListeningArchive()
             },
         )
     }
@@ -332,19 +376,6 @@ private fun LazyListScope.officialItems(
     } else {
         item(key = "official_grade") {
             OfficialGradeCard(official)
-            Spacer(Modifier.height(12.dp))
-        }
-        item(key = "official_history_entry") {
-            val colors = LocalAppleColors.current
-            MeCard(modifier = Modifier.padding(horizontal = 20.dp)) {
-                ui.feice.mochi.list.MochiListRow(
-                    title = "官方播放历史",
-                    subtitle = "酷狗账号云端记录 · 与本机「最近播放」分开",
-                    leading = { CtIcon("history", contentDescription = null, tint = colors.accent, modifier = Modifier.size(22.dp)) },
-                    chevron = true,
-                    onClick = vm::openOfficialHistory,
-                )
-            }
             Spacer(Modifier.height(12.dp))
         }
         val ranking = official.allTime ?: official.weekly
@@ -594,40 +625,81 @@ private fun OfficialSongLine(
 private fun LazyListScope.localItems(
     state: AppleUiState,
     vm: AppleViewModel,
-    onClearClick: () -> Unit,
+    cleared: Boolean,
+    onClear: () -> Unit,
 ) {
     val local = state.personal.local
     if (local.totalMs <= 0L) {
         item(key = "local_empty") {
-            LocalEmptyCard()
+            LocalEmptyCard(justCleared = cleared)
             Spacer(Modifier.height(12.dp))
+        }
+        if (cleared) {
+            item(key = "local_clear") {
+                ClearLocalButton(
+                    cleared = true,
+                    onHint = {},
+                    onClear = {},
+                )
+                Spacer(Modifier.height(12.dp))
+            }
         }
     } else {
         item(key = "local_summary") {
             LocalSummaryCard(local)
             Spacer(Modifier.height(12.dp))
         }
+        item(key = "local_periods") {
+            LocalPeriodsCard(local)
+            Spacer(Modifier.height(12.dp))
+        }
         if (local.topSongs.isNotEmpty()) {
             item(key = "local_top_songs") {
-                LocalTopSongsCard(local.topSongs)
-                Spacer(Modifier.height(12.dp))
-            }
-        }
-        if (local.topArtists.isNotEmpty()) {
-            item(key = "local_top_artists") {
-                LocalTopArtistsCard(local.topArtists)
+                val playable = remember(local.topSongs) {
+                    local.topSongs.mapIndexedNotNull { index, stat ->
+                        localArchivePlayableSong(stat)?.let { index to it }
+                    }
+                }
+                val librarySongs = remember(state.library.favorites, state.library.recents, state.library.playlists) {
+                    buildList {
+                        addAll(state.library.favorites)
+                        state.library.recents.forEach { add(it.song) }
+                        state.library.playlists.forEach { addAll(it.songs) }
+                    }
+                }
+                LocalTopSongsCard(
+                    songs = local.topSongs,
+                    playable = playable,
+                    favorites = state.library.favorites,
+                    librarySongs = librarySongs,
+                    onPlay = { displayIndex ->
+                        val start = playable.indexOfFirst { it.first == displayIndex }
+                        if (start >= 0) {
+                            vm.playCollectedPlaylist(LOCAL_TOP_SONGS_QUEUE_TITLE, playable.map { it.second }, start)
+                        }
+                    },
+                    onFavoriteToggle = { stat ->
+                        vm.toggleFavorite(localArchiveFavoriteSong(stat, librarySongs))
+                    },
+                )
                 Spacer(Modifier.height(12.dp))
             }
         }
         item(key = "local_clear") {
-            ClearLocalRow(onClick = onClearClick)
+            ClearLocalButton(
+                cleared = false,
+                onHint = vm::remindClearLocalLongPress,
+                onClear = onClear,
+            )
             Spacer(Modifier.height(12.dp))
         }
     }
 }
 
+private const val LOCAL_TOP_SONGS_QUEUE_TITLE = "本机常听歌曲"
+
 @Composable
-private fun LocalEmptyCard() {
+private fun LocalEmptyCard(justCleared: Boolean = false) {
     val colors = LocalAppleColors.current
     MeCard(modifier = Modifier.padding(horizontal = 20.dp)) {
         Column(
@@ -638,13 +710,24 @@ private fun LocalEmptyCard() {
                 Modifier.size(58.dp).clip(CircleShape).background(colors.accent.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center,
             ) {
-                CtIcon("headphones", contentDescription = null, tint = colors.accent, modifier = Modifier.size(29.dp))
+                CtIcon(
+                    if (justCleared) "circle-check" else "headphones",
+                    contentDescription = null,
+                    tint = colors.accent,
+                    modifier = Modifier.size(29.dp),
+                )
             }
             Spacer(Modifier.height(14.dp))
-            CtText("还没有本机收听记录", style = AppleType.cardTitle.copy(fontSize = 18.sp), color = colors.textPrimary, textAlign = TextAlign.Center)
+            CtText(
+                if (justCleared) "已清空本机收听记录" else "还没有本机收听记录",
+                style = AppleType.cardTitle.copy(fontSize = 18.sp),
+                color = colors.textPrimary,
+                textAlign = TextAlign.Center,
+            )
             Spacer(Modifier.height(6.dp))
             CtText(
-                "播放任意一首歌后，真实出声的时长与有效播放次数就会开始记录；暂停、缓冲与离线不会计入。",
+                if (justCleared) "本机真实收听统计已全部清除，之后播放歌曲会从零重新记录；不影响酷狗账号数据与已收藏内容。"
+                else "播放任意一首歌后，真实出声的时长与有效播放次数就会开始记录；暂停、缓冲与离线不会计入。",
                 style = AppleType.caption.copy(fontSize = 13.sp, lineHeight = 19.sp),
                 color = colors.textSecondary,
                 textAlign = TextAlign.Center,
@@ -656,20 +739,49 @@ private fun LocalEmptyCard() {
 @Composable
 private fun LocalSummaryCard(local: LocalArchiveSummary) {
     val colors = LocalAppleColors.current
+    val minutes = local.totalMs / 60_000L
+    val headline = if (minutes > 0L) {
+        formatNumber(minutes) to "分钟"
+    } else {
+        (local.totalMs / 1000L).coerceAtLeast(1L).toString() to "秒"
+    }
     MeCard(modifier = Modifier.padding(horizontal = 20.dp)) {
         Column(Modifier.fillMaxWidth().padding(18.dp)) {
-            CtText("本机累计真实收听", style = ui.feice.mochi.theme.MochiTheme.textStyles.footnote, color = colors.textSecondary)
-            Spacer(Modifier.height(6.dp))
-            CtCounterText(
-                text = formatLocalDuration(local.totalMs),
-                style = AppleType.number.copy(fontSize = 32.sp, lineHeight = 38.sp),
-                color = colors.textPrimary,
-            )
-            Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LocalMiniStat("今日", formatLocalDuration(local.todayMs), Modifier.weight(1f))
-                LocalMiniStat("本周", formatLocalDuration(local.weekMs), Modifier.weight(1f))
-                LocalMiniStat("本月", formatLocalDuration(local.monthMs), Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    CtText(
+                        "本机累计听歌时长",
+                        style = ui.feice.mochi.theme.MochiTheme.textStyles.footnote,
+                        color = colors.textSecondary,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        CtCounterText(
+                            text = headline.first,
+                            style = AppleType.number.copy(fontSize = 34.sp, lineHeight = 40.sp),
+                            color = colors.textPrimary,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        CtText(
+                            headline.second,
+                            style = AppleType.bodyMedium.copy(fontSize = 15.sp),
+                            color = colors.textSecondary,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    CtText(
+                        "折合 ${formatLocalDuration(local.totalMs)}",
+                        style = AppleType.caption.copy(fontSize = 13.sp),
+                        color = colors.textSecondary,
+                    )
+                }
+                Box(
+                    Modifier.size(56.dp).clip(MochiRoundedRectangle(18.dp)).background(colors.accent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CtIcon("headphones", contentDescription = null, tint = colors.accent, modifier = Modifier.size(26.dp))
+                }
             }
             Spacer(Modifier.height(10.dp))
             CtText(
@@ -682,154 +794,253 @@ private fun LocalSummaryCard(local: LocalArchiveSummary) {
 }
 
 @Composable
-private fun LocalMiniStat(label: String, value: String, modifier: Modifier = Modifier) {
+private fun LocalPeriodsCard(local: LocalArchiveSummary) {
     val colors = LocalAppleColors.current
-    Column(modifier.clip(MochiRoundedRectangle(14.dp)).background(colors.surface2).padding(horizontal = 10.dp, vertical = 9.dp)) {
-        CtText(label, style = AppleType.caption.copy(fontSize = 11.sp), color = colors.textTertiary)
-        Spacer(Modifier.height(2.dp))
-        CtCounterText(
-            text = value,
-            style = AppleType.caption.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-            color = colors.textPrimary,
+    MeCard(modifier = Modifier.padding(horizontal = 20.dp)) {
+        ui.feice.mochi.list.MochiListRow(
+            title = "今日播放",
+            value = "${formatNumber(local.todayPlays.toLong())} 次",
+            leading = { CtIcon("clock", contentDescription = null, tint = colors.accent, modifier = Modifier.size(22.dp)) },
+        )
+        ui.feice.mochi.list.MochiListRow(
+            title = "本周播放",
+            value = "${formatNumber(local.weekPlays.toLong())} 次",
+            leading = { CtIcon("trending-up", contentDescription = null, tint = colors.accent, modifier = Modifier.size(22.dp)) },
+        )
+        ui.feice.mochi.list.MochiListRow(
+            title = "本月播放",
+            value = "${formatNumber(local.monthPlays.toLong())} 次",
+            leading = { CtIcon("calendar-days", contentDescription = null, tint = colors.accent, modifier = Modifier.size(22.dp)) },
         )
     }
 }
 
 @Composable
-private fun LocalTopSongsCard(songs: List<LocalSongStat>) {
+private fun LocalTopSongsCard(
+    songs: List<LocalSongStat>,
+    playable: List<Pair<Int, Song>>,
+    favorites: List<Song>,
+    librarySongs: List<Song>,
+    onPlay: (Int) -> Unit,
+    onFavoriteToggle: (LocalSongStat) -> Unit,
+) {
     val colors = LocalAppleColors.current
-    val maxMs = songs.maxOf { it.playedMs }.coerceAtLeast(1L)
     MeCard(modifier = Modifier.padding(horizontal = 20.dp)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp)) {
-            CtText("本机常听歌曲", style = AppleType.cardTitle, color = colors.textPrimary)
-            Spacer(Modifier.height(2.dp))
-            CtText("按真实收听时长排序", style = AppleType.caption.copy(fontSize = 12.sp), color = colors.textTertiary)
-            Spacer(Modifier.height(8.dp))
-            songs.forEachIndexed { index, stat ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CtText(
-                        "${index + 1}",
-                        style = if (index < 3) AppleType.bodyMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold) else AppleType.caption.copy(fontSize = 13.sp),
-                        color = if (index < 3) colors.accent else colors.textTertiary,
-                        modifier = Modifier.width(22.dp),
-                    )
-                    if (stat.coverUrl.startsWith("http")) {
-                        AppleArt(stat.coverUrl, Modifier.size(42.dp), cornerRadius = 10.dp, key = "local_${stat.songId}", contentDescription = stat.title, cacheSize = 42.dp)
-                    } else {
-                        Box(
-                            Modifier.size(42.dp).clip(MochiRoundedRectangle(10.dp)).background(Brush.linearGradient(artPalette(stat.songId.ifBlank { stat.title }))),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            CtIcon("music", contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(20.dp))
-                        }
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        CtText(
-                            stat.title,
-                            style = AppleType.songTitle.copy(fontSize = 15.sp),
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        CtText(
-                            stat.artist,
-                            style = AppleType.caption.copy(fontSize = 12.sp),
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(5.dp))
-                        LocalUsageBar(fraction = (stat.playedMs.toFloat() / maxMs.toFloat()).coerceIn(0.04f, 1f))
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    CtText(formatLocalDuration(stat.playedMs), style = AppleType.caption.copy(fontSize = 12.sp), color = colors.textSecondary)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LocalTopArtistsCard(artists: List<LocalArtistStat>) {
-    val colors = LocalAppleColors.current
-    val maxMs = artists.maxOf { it.playedMs }.coerceAtLeast(1L)
-    MeCard(modifier = Modifier.padding(horizontal = 20.dp)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp)) {
-            CtText("本机常听歌手", style = AppleType.cardTitle, color = colors.textPrimary)
-            Spacer(Modifier.height(2.dp))
-            CtText("按真实收听时长聚合", style = AppleType.caption.copy(fontSize = 12.sp), color = colors.textTertiary)
-            Spacer(Modifier.height(8.dp))
-            artists.forEachIndexed { index, stat ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ArtistRankMark(index + 1, stat.name, 36.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        CtText(
-                            stat.name,
-                            style = AppleType.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(5.dp))
-                        LocalUsageBar(fraction = (stat.playedMs.toFloat() / maxMs.toFloat()).coerceIn(0.04f, 1f))
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    CtText(formatLocalDuration(stat.playedMs), style = AppleType.caption.copy(fontSize = 12.sp), color = colors.textSecondary)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ArtistRankMark(rank: Int, name: String, size: androidx.compose.ui.unit.Dp) {
-    val colors = LocalAppleColors.current
-    val palette = artPalette(name.ifBlank { rank.toString() })
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        CtText(
-            "$rank",
-            style = if (rank <= 3) AppleType.bodyMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold) else AppleType.caption.copy(fontSize = 13.sp),
-            color = if (rank <= 3) colors.accent else colors.textTertiary,
-            modifier = Modifier.width(22.dp),
-        )
-        Box(
-            Modifier.size(size).clip(CircleShape).background(Brush.linearGradient(palette)),
-            contentAlignment = Alignment.Center,
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            CtText(
-                name.trim().take(1).ifBlank { "音" },
-                style = AppleType.caption.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp),
-                color = Color.White,
+            Column(Modifier.weight(1f)) {
+                CtText("本机常听歌曲", style = AppleType.cardTitle, color = colors.textPrimary)
+            }
+            if (playable.isNotEmpty()) {
+                Spacer(Modifier.width(8.dp))
+                ActionPill("播放常听", onDark = true) {
+                    onPlay(playable.first().first)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        songs.forEachIndexed { index, stat ->
+            val favoriteSong = localArchiveFavoriteSong(stat, librarySongs)
+            val isFavorite = favorites.any {
+                it.id == favoriteSong.id || (stat.hash.isNotBlank() && it.hash.equals(stat.hash, ignoreCase = true))
+            }
+            LocalSongLine(
+                rank = index + 1,
+                stat = stat,
+                playable = playable.any { it.first == index },
+                isFavorite = isFavorite,
+                onClick = { onPlay(index) },
+                onFavoriteToggle = { onFavoriteToggle(stat) },
             )
         }
     }
 }
 
 @Composable
-private fun LocalUsageBar(fraction: Float) {
+private fun LocalSongLine(
+    rank: Int,
+    stat: LocalSongStat,
+    playable: Boolean,
+    isFavorite: Boolean,
+    onClick: () -> Unit,
+    onFavoriteToggle: () -> Unit,
+) {
     val colors = LocalAppleColors.current
-    Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(colors.surface2)) {
-        Box(
-            Modifier.fillMaxWidth(fraction).height(3.dp).clip(CircleShape)
-                .background(Brush.horizontalGradient(listOf(colors.accentSecondary, colors.accent))),
+    val rowBase = Modifier.fillMaxWidth().clip(MochiRoundedRectangle(14.dp))
+    val rowModifier = if (playable) rowBase.clickable(role = Role.Button, onClick = onClick) else rowBase
+    Row(
+        modifier = rowModifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(22.dp), contentAlignment = Alignment.Center) {
+            CtText(
+                text = "$rank",
+                style = AppleType.caption.copy(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = if (rank <= 3) colors.accent else colors.textTertiary,
+            )
+        }
+        Spacer(Modifier.width(4.dp))
+        if (stat.coverUrl.startsWith("http")) {
+            AppleArt(
+                stat.coverUrl,
+                Modifier.size(44.dp),
+                cornerRadius = 10.dp,
+                key = "local_${stat.songId}",
+                contentDescription = stat.title,
+                cacheSize = 44.dp,
+            )
+        } else {
+            Box(
+                Modifier.size(44.dp).clip(MochiRoundedRectangle(10.dp)).background(Brush.linearGradient(artPalette(stat.songId.ifBlank { stat.title }))),
+                contentAlignment = Alignment.Center,
+            ) {
+                CtIcon("music", contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(20.dp))
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            CtText(
+                text = stat.title,
+                style = AppleType.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            CtText(
+                text = stat.artist,
+                style = AppleType.caption.copy(fontSize = 12.sp),
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        CtText(
+            text = "${formatNumber(stat.playCount.toLong())} 次",
+            style = AppleType.caption.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
+            color = colors.textSecondary,
+            textAlign = TextAlign.End,
+            modifier = Modifier.widthIn(min = 48.dp),
         )
+        Spacer(Modifier.width(4.dp))
+        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+            GlassCircleButton(
+                onClick = onFavoriteToggle,
+                size = 32.dp,
+                primary = false,
+                elevation = 3.dp,
+            ) {
+                CtHeartIcon(
+                    filled = isFavorite,
+                    tint = colors.favorite,
+                    size = 17.dp,
+                    contentDescription = if (isFavorite) "取消喜欢 ${stat.title}" else "喜欢 ${stat.title}",
+                )
+            }
+        }
     }
 }
 
+private const val CLEAR_LOCAL_HOLD_MS = 5_000
+
 @Composable
-private fun ClearLocalRow(onClick: () -> Unit) {
+private fun ClearLocalButton(
+    cleared: Boolean,
+    onHint: () -> Unit,
+    onClear: () -> Unit,
+) {
     val colors = LocalAppleColors.current
-    MeCard(modifier = Modifier.padding(horizontal = 20.dp)) {
-        ui.feice.mochi.list.MochiListRow(
-            title = "清空本机记录",
-            subtitle = "只清除本机真实收听统计，不影响酷狗账号数据",
-            leading = { CtIcon("trash", contentDescription = null, tint = colors.warningText, modifier = Modifier.size(22.dp)) },
-            chevron = true,
-            destructive = true,
-            onClick = onClick,
-        )
+    val haptic = LocalHapticFeedback.current
+    var pressing by remember { mutableStateOf(false) }
+    val progress = remember { Animatable(0f) }
+    val scale by animateFloatAsState(
+        targetValue = if (pressing && !cleared) 0.97f else 1f,
+        label = "clearLocalScale",
+    )
+    LaunchedEffect(pressing) {
+        if (pressing) {
+            val result = progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = CLEAR_LOCAL_HOLD_MS, easing = LinearEasing),
+            )
+            if (result.endReason == AnimationEndReason.Finished) {
+                pressing = false
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onClear()
+            }
+        } else {
+            progress.snapTo(0f)
+        }
+    }
+    Box(
+        modifier = Modifier
+            .padding(horizontal = 20.dp)
+            .fillMaxWidth()
+            .height(48.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .background(colors.surface2)
+            .border(
+                0.8.dp,
+                if (pressing && !cleared) colors.warningText.copy(alpha = 0.55f) else colors.divider,
+                CircleShape,
+            )
+            .then(
+                if (cleared) {
+                    Modifier.semantics { role = Role.Button }
+                } else {
+                    Modifier
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onPress = {
+                                    pressing = true
+                                    tryAwaitRelease()
+                                    pressing = false
+                                },
+                                onTap = { onHint() },
+                            )
+                        }
+                        .semantics { role = Role.Button }
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (!cleared) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        scaleX = progress.value
+                        transformOrigin = TransformOrigin(0f, 0.5f)
+                        alpha = if (progress.value > 0f) 1f else 0f
+                    }
+                    .background(colors.warningText.copy(alpha = 0.22f)),
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CtIcon(
+                if (cleared) "circle-check" else "trash",
+                contentDescription = null,
+                tint = if (cleared) colors.textSecondary else colors.warningText,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            CtText(
+                if (cleared) "已清空" else "长按 5 秒清空本机记录",
+                style = AppleType.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = if (cleared) colors.textSecondary else colors.warningText,
+            )
+        }
     }
 }
 
@@ -981,155 +1192,4 @@ private fun OfficialRankingView(state: AppleUiState, vm: AppleViewModel) {
         }
         item(key = "official_rank_bottom_spacer") { Spacer(Modifier.height(48.dp)) }
     }
-}
-
-/** Official account play history (cloud, read-only); paged by upstream's real `bp` cursor. */
-@Composable
-private fun OfficialHistoryView(state: AppleUiState, vm: AppleViewModel) {
-    val colors = LocalAppleColors.current
-    val history = state.personal.officialHistory
-    val historyError = history.error
-    val entries = history.entries
-    val songs = remember(entries) { entries.map { it.song } }
-    CtCompactPageScaffold(
-        title = "官方播放历史",
-        modifier = Modifier.fillMaxSize(),
-        navigationIcon = { ui.feice.mochi.navigation.MochiBackButton(onClick = vm::closeOfficialHistory) },
-        onRefresh = {
-            vm.refreshOfficialHistory()
-            vm.state.first { !it.personal.officialHistory.loading }
-        },
-    ) {
-        item(key = "official_history_note") {
-            CtText(
-                "来自你的酷狗账号云端播放记录，与资料库里的本机「最近播放」相互独立；按上游返回的顺序显示。",
-                style = AppleType.caption.copy(fontSize = 12.sp, lineHeight = 17.sp),
-                color = colors.textSecondary,
-                modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
-            )
-        }
-        when {
-            history.loading && entries.isEmpty() -> item(key = "official_history_loading") {
-                AppleLoadingState("正在读取官方播放历史…", Modifier.padding(top = 24.dp))
-            }
-            historyError != null && entries.isEmpty() -> item(key = "official_history_error") {
-                AppleErrorState(historyError, onRetry = vm::refreshOfficialHistory, modifier = Modifier.padding(top = 16.dp))
-            }
-            entries.isEmpty() -> item(key = "official_history_empty") {
-                AppleEmptyState(
-                    icon = { CtIcon("history", contentDescription = null, tint = colors.accent, modifier = Modifier.size(30.dp)) },
-                    title = "暂无官方播放历史",
-                    message = "账号云端还没有可显示的播放记录。",
-                    modifier = Modifier.padding(top = 24.dp),
-                )
-            }
-            else -> {
-                item(key = "official_history_actions") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            CtText("酷狗官方 · 已载入 ${formatNumber(entries.size.toLong())} 条", style = AppleType.bodyMedium, color = colors.textPrimary)
-                            Spacer(Modifier.height(2.dp))
-                            CtText("点任意一条从该处起播整个已载入列表", style = AppleType.caption.copy(fontSize = 12.sp), color = colors.textSecondary)
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        ActionPill("播放全部", onDark = true) {
-                            vm.playCollectedPlaylist(OFFICIAL_HISTORY_QUEUE_TITLE, songs)
-                        }
-                    }
-                }
-                item(key = "official_history_rows") {
-                    ui.feice.mochi.list.MochiListCard {
-                        entries.forEachIndexed { index, entry ->
-                            OfficialHistoryRow(
-                                entry = entry,
-                                state = state,
-                                vm = vm,
-                                onClick = { vm.playCollectedPlaylist(OFFICIAL_HISTORY_QUEUE_TITLE, songs, index) },
-                            )
-                        }
-                    }
-                }
-                item(key = "official_history_more") {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        if (historyError != null) {
-                            CtText(historyError, style = AppleType.caption, color = colors.warningText, textAlign = TextAlign.Center)
-                            Spacer(Modifier.height(6.dp))
-                        }
-                        if (history.hasMore) {
-                            ui.feice.mochi.basic.MochiButton(
-                                onClick = vm::loadMoreOfficialHistory,
-                                enabled = !history.loadingMore,
-                                style = ui.feice.mochi.basic.MochiButtonStyle.Tonal,
-                                minHeight = 44.dp,
-                            ) {
-                                CtText(
-                                    if (history.loadingMore) "正在加载…" else "加载更多历史",
-                                    style = AppleType.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.accent,
-                                )
-                            }
-                        } else if (entries.isNotEmpty()) {
-                            CtText("已到末尾", style = AppleType.caption.copy(fontSize = 12.sp), color = colors.textSecondary)
-                        }
-                    }
-                }
-            }
-        }
-        item(key = "official_history_bottom_spacer") { Spacer(Modifier.height(48.dp)) }
-    }
-}
-
-@Composable
-private fun OfficialHistoryRow(
-    entry: OfficialPlayHistoryEntry,
-    state: AppleUiState,
-    vm: AppleViewModel,
-    onClick: () -> Unit,
-) {
-    val song = entry.song
-    val meta = buildList {
-        if (song.artist.isNotBlank()) add(song.artist)
-        formatHistoryTime(entry.playedAtSec).takeIf { it.isNotBlank() }?.let { add(it) }
-        add("播放 ${entry.playCount} 次")
-    }.joinToString(" · ")
-    ui.feice.mochi.list.MochiListRow(
-        title = song.title,
-        subtitle = meta,
-        onClick = onClick,
-        leading = {
-            Box(Modifier.size(44.dp).clip(MochiRoundedRectangle(7.dp))) {
-                AppleArt(
-                    song.coverUrl,
-                    Modifier.fillMaxSize(),
-                    cornerRadius = 7.dp,
-                    key = "history_${song.id}_${entry.playedAtSec}",
-                    cacheSize = 44.dp,
-                )
-            }
-        },
-        trailing = {
-            SongMenuButton(song, state, vm, buttonSize = 36.dp, iconSize = 18.dp)
-        },
-    )
-}
-
-private fun formatHistoryTime(playedAtSec: Long): String {
-    if (playedAtSec <= 0L) return ""
-    return runCatching {
-        val zone = ZoneId.systemDefault()
-        val time = Instant.ofEpochSecond(playedAtSec).atZone(zone)
-        val today = java.time.LocalDate.now(zone)
-        val hm = DateTimeFormatter.ofPattern("HH:mm").format(time)
-        when (time.toLocalDate()) {
-            today -> "今天 $hm"
-            today.minusDays(1) -> "昨天 $hm"
-            else -> DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").format(time)
-        }
-    }.getOrDefault("")
 }

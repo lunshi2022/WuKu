@@ -119,6 +119,8 @@ internal fun CtCapsuleSlider(
     onTap: ((Float) -> Unit)? = null,
     semanticsLabel: String = "媒体音量",
     showThumb: Boolean = true,
+    activeColor: Color? = null,
+    inactiveColor: Color? = null,
 ) {
     val colors = LocalAppleColors.current
     val latestOnChange by rememberUpdatedState(onValueChange)
@@ -126,6 +128,8 @@ internal fun CtCapsuleSlider(
     val latestOnDragEnd by rememberUpdatedState(onDragEnd)
     var gestureActive by remember { mutableStateOf(false) }
     val safeFraction = fraction.coerceIn(0f, 1f)
+    val resolvedActive = activeColor ?: colors.accent
+    val resolvedInactive = inactiveColor ?: colors.textPrimary.copy(alpha = if (colors.dark) 0.20f else 0.14f)
     val semanticsModifier = modifier.semantics {
         contentDescription = "$semanticsLabel ${(safeFraction * 100f).roundToInt()}%"
     }
@@ -144,8 +148,8 @@ internal fun CtCapsuleSlider(
     }
     if (showThumb) {
         val sliderColors = ui.feice.mochi.basic.MochiSliderDefaults.colors(
-            activeTrack = colors.accent,
-            inactiveTrack = colors.textPrimary.copy(alpha = if (colors.dark) 0.20f else 0.14f),
+            activeTrack = resolvedActive,
+            inactiveTrack = resolvedInactive,
             thumb = Color.White,
         )
         ui.feice.mochi.basic.MochiSlider(
@@ -160,8 +164,8 @@ internal fun CtCapsuleSlider(
         FlatCapsuleSlider(
             fraction = safeFraction,
             enabled = enabled,
-            activeColor = colors.accent,
-            inactiveColor = colors.textPrimary.copy(alpha = if (colors.dark) 0.20f else 0.14f),
+            activeColor = resolvedActive,
+            inactiveColor = resolvedInactive,
             onValueChange = handleChange,
             onValueChangeFinished = handleFinished,
             modifier = semanticsModifier,

@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
@@ -25,6 +27,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,7 +82,7 @@ internal fun rememberCtBarBackground(): Color = LocalAppleColors.current.washTop
 internal fun rememberCtScrollEdgeProgress(listState: LazyListState): () -> Float =
     MochiScrollEdgeDefaults.progress(listState, 8.dp)
 
-private fun ctSmoothstep(edge0: Float, edge1: Float, x: Float): Float {
+internal fun ctSmoothstep(edge0: Float, edge1: Float, x: Float): Float {
     if (edge1 <= edge0) return if (x <= edge0) 0f else 1f
     val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)
@@ -142,6 +146,25 @@ private fun CtPageShell(
                         .padding(top = MochiTitleBarDefaults.Height),
                 )
             }
+            // The title bar floats over the scrolling list without its own
+            // pointer input, so taps/drags on the bar's empty area used to fall
+            // through to whatever card or row had scrolled underneath. A
+            // transparent shield matching the bar footprint consumes those
+            // touches; the bar's own buttons sit above it and stay clickable.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .height(barBottom)
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                    },
+            )
             MochiTitleBar(
                 title = title,
                 subtitle = subtitle,
@@ -156,7 +179,10 @@ private fun CtPageShell(
                 listState = listState,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 20.dp, bottom = scrollToTopChromeInset() + 14.dp),
+                    .padding(
+                        end = ScrollToTopEndInset,
+                        bottom = scrollToTopChromeInset() + ScrollToTopChromeGap,
+                    ),
             )
         }
     }
@@ -177,6 +203,9 @@ internal fun CtCompactPageScaffold(
     actions: (@Composable RowScope.() -> Unit)? = null,
     onRefresh: (suspend () -> Unit)? = null,
     contentSpacing: Dp = MochiListDefaults.SectionSpacing,
+    // Optional scroll-driven title reveal (read in the draw phase); null keeps
+    // the historical always-visible bar title for existing compact pages.
+    titleProgress: (() -> Float)? = null,
     content: LazyListScope.() -> Unit,
 ) {
     val barColor = rememberCtBarBackground()
@@ -188,7 +217,7 @@ internal fun CtCompactPageScaffold(
         edgeProgress = edgeProgress,
         title = title,
         subtitle = subtitle,
-        titleProgress = { 1f },
+        titleProgress = titleProgress ?: { 1f },
         navigationIcon = navigationIcon,
         actions = actions,
         onRefresh = onRefresh,

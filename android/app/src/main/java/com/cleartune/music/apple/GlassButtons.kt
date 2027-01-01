@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
@@ -90,6 +91,9 @@ internal fun GlassCircleButton(
         return
     }
     // Small visual dot: keep the circle compact but give the whole 44dp slot the tap target.
+    // The inner MochiButton owns the visible 34dp circle, so it must run the
+    // real onClick: an empty handler there swallowed every tap on the glyph
+    // itself and only the narrow ring outside it reached the outer Box.
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
@@ -106,13 +110,13 @@ internal fun GlassCircleButton(
         GlassButtonSurface(
             shape = androidx.compose.foundation.shape.CircleShape,
             primary = primary,
-            onClick = {},
+            onClick = onClick,
             modifier = Modifier.size(size),
             enabled = enabled,
             pressedScale = pressedScale,
             elevation = elevation,
             interactionSource = interaction,
-            handleClick = false,
+            handleClick = true,
             content = content,
         )
     }
@@ -132,6 +136,7 @@ internal fun GlassPillButton(
     horizontalPadding: Dp = 18.dp,
     leadingIcon: String? = null,
     leadingIconStyle: ui.feice.mochi.icons.MochiIconStyle = ui.feice.mochi.icons.MochiIconStyle.Outline,
+    leadingIconVector: androidx.compose.ui.graphics.vector.ImageVector? = null,
     iconSize: Dp = 20.dp,
     iconTint: Color? = null,
     textColor: Color? = null,
@@ -139,6 +144,7 @@ internal fun GlassPillButton(
     accessibilityLabel: String? = null,
     pressedScale: Float = 0.95f,
     elevation: Dp = 9.dp,
+    loading: Boolean = false,
 ) {
     val colors = LocalAppleColors.current
     val style = if (primary) MochiButtonStyle.Filled else MochiButtonStyle.Tonal
@@ -157,14 +163,39 @@ internal fun GlassPillButton(
     MochiButton(
         onClick = onClick,
         modifier = buttonModifier,
-        enabled = enabled,
+        enabled = enabled && !loading,
         style = style,
         colors = tinted,
         cornerRadius = 100.dp,
         contentPadding = PaddingValues(horizontal = horizontalPadding),
         minHeight = height,
     ) {
-        if (leadingIcon != null) {
+        if (leadingIconVector != null) {
+            // Morph icon stays mounted under the loading spinner so a state
+            // change on the same slot (heart outline↔filled, follow outline↔
+            // filled) still plays the magic-replace morph once it clears.
+            Box(modifier = Modifier.size(iconSize), contentAlignment = Alignment.Center) {
+                ui.feice.mochi.effect.content.MochiMorphIcon(
+                    icon = leadingIconVector,
+                    tint = resolvedIconTint,
+                    size = iconSize,
+                    modifier = Modifier.graphicsLayer { alpha = if (loading) 0f else 1f },
+                )
+                if (loading) {
+                    ui.feice.mochi.basic.MochiActivityIndicator(
+                        color = resolvedIconTint,
+                        size = iconSize,
+                        modifier = Modifier.size(iconSize),
+                    )
+                }
+            }
+        } else if (loading) {
+            ui.feice.mochi.basic.MochiActivityIndicator(
+                color = resolvedIconTint,
+                size = iconSize,
+                modifier = Modifier.size(iconSize),
+            )
+        } else if (leadingIcon != null) {
             // MochiButton content row inserts its own 8dp horizontal spacing between
             // the icon and label. Keep exactly one gap owned by the library.
             CtIcon(

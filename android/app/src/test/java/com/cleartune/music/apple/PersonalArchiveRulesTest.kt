@@ -55,6 +55,68 @@ class PersonalArchiveRulesTest {
     }
 
     @Test
+    fun localArchivePlayablesRequireRealAudioHash() {
+        val valid = LocalSongStat(
+            songId = "song1",
+            title = "描你的轮廓",
+            artist = "苏玫棠",
+            playedMs = 713_000L,
+            playCount = 12,
+            coverUrl = "https://example.com/cover.jpg",
+            hash = "5a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        )
+        val rebuilt = localArchivePlayableSong(valid)
+        assertEquals("local_5A1B2C3D4E5F60718293A4B5C6D7E8F9", rebuilt?.id)
+        assertEquals("5a1b2c3d4e5f60718293a4b5c6d7e8f9", rebuilt?.hash)
+        assertEquals("描你的轮廓", rebuilt?.title)
+        assertEquals("https://example.com/cover.jpg", rebuilt?.coverUrl)
+
+        val signedCover = valid.copy(coverUrl = "http://insecure.example.com/signed?token=1")
+        assertEquals("", localArchivePlayableSong(signedCover)?.coverUrl)
+
+        val fallback = valid.copy(songId = "media_item", hash = "media-id-not-a-hash")
+        assertEquals(null, localArchivePlayableSong(fallback))
+        assertEquals(null, localArchivePlayableSong(valid.copy(hash = "  ")))
+    }
+
+    @Test
+    fun localFavoriteTargetPrefersCompleteLibrarySongByHash() {
+        val stat = LocalSongStat(
+            songId = "song1",
+            title = "描你的轮廓",
+            artist = "苏玫棠",
+            playedMs = 713_000L,
+            playCount = 12,
+            coverUrl = "https://example.com/local.jpg",
+            hash = "5a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        )
+        val full = Song(
+            id = "full-id",
+            title = "描你的轮廓",
+            artist = "苏玫棠",
+            album = "专辑",
+            hash = "5A1B2C3D4E5F60718293A4B5C6D7E8F9",
+            coverUrl = "",
+            durationMs = 200_000L,
+            audioId = "123",
+            albumId = "456",
+        )
+        val resolved = localArchiveFavoriteSong(stat, listOf(full))
+        assertEquals("full-id", resolved.id)
+        assertEquals("123", resolved.audioId)
+        assertEquals("456", resolved.albumId)
+        assertEquals("https://example.com/local.jpg", resolved.coverUrl)
+
+        val rebuilt = localArchiveFavoriteSong(stat, emptyList())
+        assertEquals("local_5A1B2C3D4E5F60718293A4B5C6D7E8F9", rebuilt.id)
+        assertEquals(stat.hash, rebuilt.hash)
+
+        val fallback = localArchiveFavoriteSong(stat.copy(songId = "media", hash = "media-id"), emptyList())
+        assertEquals("local_MEDIA", fallback.id)
+        assertEquals("media-id", fallback.hash)
+    }
+
+    @Test
     fun artistAggregateIsDerivedFromRealBoardCountsOnly() {
         val result = officialArtistAggregates(
             ranking(

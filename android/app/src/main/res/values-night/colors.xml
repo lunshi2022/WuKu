@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Warm espresso backdrop for the dark system theme (matches the DUSK wash family). -->
+    <color name="splash_background">#FF2E201B</color>
+    <color name="splash_wash_top">#FF3B2A23</color>
+    <color name="splash_wash_bottom">#FF201613</color>
+    <color name="splash_glow">#FFFFB48F</color>
+    <color name="splash_ink">#FFF3E7DD</color>
+</resources>

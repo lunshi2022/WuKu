@@ -195,6 +195,8 @@ data class BrowseData(
     val playlists: List<Playlist>,
     /** Hot-search groups remain the data source of the 搜索 page's trend list. */
     val hotGroups: List<HotGroup>,
+    /** Sub-feeds that failed during this fetch: "charts", "playlists", "hotGroups". */
+    val partialFailures: List<String> = emptyList(),
 )
 
 /**
@@ -283,23 +285,6 @@ data class ArtistAlbumsPage(
     val total: Int,
     val hasMore: Boolean = false,
     val page: Int = 1,
-)
-
-/** One official-account play-history entry; timestamp and count are real upstream values. */
-data class OfficialPlayHistoryEntry(
-    val song: Song,
-    /** Upstream `ot`: play start time in Unix seconds; 0 when absent. */
-    val playedAtSec: Long,
-    /** Upstream `pc`: play count; at least 1 when upstream omits it. */
-    val playCount: Int,
-)
-
-/** One cursor page of official account play history. */
-data class OfficialPlayHistoryPage(
-    val entries: List<OfficialPlayHistoryEntry>,
-    val bp: String = "",
-    val hasMore: Boolean = false,
-    val total: Int = entries.size,
 )
 
 /** Real album metadata plus the first page of its ordered tracks; [total] is upstream's count. */
@@ -629,6 +614,8 @@ data class AppleToast(
     val title: String,
     val actionLabel: String? = null,
     val durationMillis: Long = 2200L,
+    /** `SystemClock.elapsedRealtime()` when published; 0 when unknown. */
+    val createdAtMs: Long = 0L,
 )
 
 data class AppleUiState(
@@ -662,6 +649,8 @@ data class AppleUiState(
     val favoritePendingIds: Set<String> = emptySet(),
     /** Saving today's real recommendation as one private playlist; transient only. */
     val dailyCollecting: Boolean = false,
+    /** Cloud playlist collect writes in flight, keyed by playlist gid; transient only. */
+    val collectPendingGids: Set<String> = emptySet(),
     val detailRoute: DetailRoute? = null,
     val detailSongs: List<Song> = emptyList(),
     val detailMeta: Playlist? = null,

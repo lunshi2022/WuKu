@@ -6,7 +6,6 @@ import com.cleartune.music.apple.embedded.albumTracksPage
 import com.cleartune.music.apple.embedded.artistAlbumsPage
 import com.cleartune.music.apple.embedded.artistByName
 import com.cleartune.music.apple.embedded.artistCatalog
-import com.cleartune.music.apple.embedded.accountPlayHistory
 import com.cleartune.music.apple.embedded.searchSuggest
 import com.cleartune.music.apple.embedded.resolveCoverBySearch
 import com.cleartune.music.apple.embedded.artistSongsPage
@@ -31,6 +30,7 @@ import com.cleartune.music.apple.embedded.accountModifyPlaylist
 import com.cleartune.music.apple.embedded.accountMovePlaylistTrack
 import com.cleartune.music.apple.embedded.accountSetArtistFollow
 import com.cleartune.music.apple.embedded.accountAddTrack
+import com.cleartune.music.apple.embedded.accountResolveTrackIdentity
 import com.cleartune.music.apple.embedded.accountDeletePlaylist
 import com.cleartune.music.apple.embedded.accountGrade
 import com.cleartune.music.apple.embedded.accountListenRanking
@@ -146,6 +146,7 @@ class AppleApi(private val store: AppleStore) {
             hotGroups = json.optJSONArray("hotGroups").objects().map { obj ->
                 HotGroup(obj.optString("name", "热门搜索"), obj.optJSONArray("keywords").strings())
             }.filter { it.keywords.isNotEmpty() },
+            partialFailures = json.optJSONArray("partialFailures").strings(),
         )
     }
 
@@ -285,25 +286,6 @@ class AppleApi(private val store: AppleStore) {
     suspend fun searchSuggest(query: String): List<String> = withContext(Dispatchers.IO) {
         val json = backend.searchSuggest(query)
         json.optJSONArray("suggestions").strings()
-    }
-
-    /** Official account play history (read-only), one page continuing from [bp]. */
-    suspend fun officialPlayHistory(bp: String? = null): OfficialPlayHistoryPage = withContext(Dispatchers.IO) {
-        val json = backend.accountPlayHistory(bp)
-        val entries = json.optJSONArray("songs").objects().mapNotNull { row ->
-            val song = parseSongs(JSONArray().put(row)).firstOrNull() ?: return@mapNotNull null
-            OfficialPlayHistoryEntry(
-                song = song,
-                playedAtSec = row.optLong("playedAtSec", 0L).coerceAtLeast(0L),
-                playCount = row.optInt("playCount", 1).coerceAtLeast(1),
-            )
-        }
-        OfficialPlayHistoryPage(
-            entries = entries,
-            bp = json.optString("bp", ""),
-            hasMore = json.optBoolean("hasMore", false),
-            total = json.optInt("total", entries.size),
-        )
     }
 
     /** Exact official artist profile for a displayed artist name; null when upstream has no exact match. */
@@ -520,13 +502,23 @@ class AppleApi(private val store: AppleStore) {
         )
     }
 
-    private fun trackIdentity(song: Song): Pair<Long, Long> {
-        val albumId = song.albumId.trim().toLongOrNull() ?: 0L
-        val mixId = song.audioId.trim().toLongOrNull() ?: 0L
-        if (albumId <= 0L || mixId <= 0L || song.hash.isBlank()) {
+    private fun trackIdentity(song: Song): Triple<String, Long, Long> {
+        val hash = song.hash.trim()
+        val albumId = song.albumId.trim().toLongOrNull()?.takeIf { it > 0L } ?: 0L
+        val mixId = song.audioId.trim().toLongOrNull()?.takeIf { it > 0L } ?: 0L
+        if (hash.isNotEmpty() && albumId > 0L && mixId > 0L) return Triple(hash, albumId, mixId)
+        // Ranking rows and older local favourites can omit the hash or the ids
+        // that cloudlist writes need; resolve the missing fields from official
+        // lookups (media-store privilege by hash, /kmr/v2/audio by mix id)
+        // instead of inventing identity.
+        val json = backend.accountResolveTrackIdentity(hash, albumId, mixId)
+        val resolvedHash = json.optString("hash", "").trim().ifEmpty { hash }
+        val resolvedAlbum = json.optLong("albumId", 0L).takeIf { it > 0L } ?: albumId
+        val resolvedMix = json.optLong("audioId", 0L).takeIf { it > 0L } ?: mixId
+        if (resolvedHash.isEmpty() || resolvedAlbum <= 0L || resolvedMix <= 0L) {
             throw ApiException("这首歌缺少完整的酷狗曲目身份，请重新搜索或打开歌曲后再保存到账号。", "TRACK_IDENTITY_INCOMPLETE", 422)
         }
-        return albumId to mixId
+        return Triple(resolvedHash, resolvedAlbum, resolvedMix)
     }
 
     suspend fun cloudCreatePlaylistOnly(name: String): Unit = withContext(Dispatchers.IO) {
@@ -535,8 +527,8 @@ class AppleApi(private val store: AppleStore) {
     }
 
     suspend fun cloudAddTrackToPlaylist(listId: String, song: Song): Unit = withContext(Dispatchers.IO) {
-        val (albumId, mixId) = trackIdentity(song)
-        backend.accountAddTrack(listId, song.title, song.hash, albumId, mixId)
+        val (hash, albumId, mixId) = trackIdentity(song)
+        backend.accountAddTrack(listId, song.title, hash, albumId, mixId)
         Unit
     }
 

@@ -103,24 +103,6 @@ private val CompactControlSize = 56.dp
 private val CompactMiniGap = 6.dp
 
 /**
- * Body veil for the docked mini player capsule. The capsule carries the song
- * title and artist over whatever page content scrolls behind it, so it needs a
- * denser tint than the dock's light glass: enough veil to keep the caption
- * clearly legible over busy posters/cover bleed-through, still translucent
- * enough for the backdrop optics to read. The static fallback already paints a
- * near-opaque panel, so it keeps the shared base tint.
- */
-internal fun miniCapsuleBodyTint(palette: GlassPalette, finish: GlassFinish): Color {
-    val base = liquidBodyTint(palette, finish)
-    if (finish == GlassFinish.STATIC) return base
-    return if (palette.dark) {
-        Color(0xFF12172A).copy(alpha = maxOf(base.alpha, 0.34f))
-    } else {
-        Color.White.copy(alpha = maxOf(base.alpha, 0.62f))
-    }
-}
-
-/**
  * The mini player stays visually quiet at rest. A horizontal scrub switches
  * tracks, while a held press (only with motion enabled) lets the capsule pull
  * toward the finger and spring back. Cover/title geometry hooks are unchanged
@@ -146,7 +128,9 @@ internal fun LiquidMiniPlayer(
         backdrop = backdrop,
         shape = capsuleShape,
         finish = finish,
-        tint = miniCapsuleBodyTint(glassPalette, finish),
+        // Same body tint as the dock/search glass so every floating surface
+        // reads as one material (the old denser mini veil made it look milky).
+        tint = liquidBodyTint(glassPalette, finish),
         elevation = 18.dp,
     )
     val duration = maxOf(playback.durationMs, song.durationMs)
@@ -349,19 +333,7 @@ internal fun LiquidMiniPlayer(
                     contentAlignment = Alignment.CenterStart,
                 )
             }
-            if (playback.isBuffering && playback.error == null) {
-                Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
-                    ui.feice.mochi.basic.MochiActivityIndicator(color = colors.accent, size = 19.dp, modifier = Modifier.size(19.dp))
-                }
-            } else {
-                TactileGlassIcon(
-                    iconName = if (playback.isPlaying) "pause" else "play",
-                    description = if (playback.isPlaying) "暂停" else "播放",
-                    tint = colors.textPrimary,
-                    onClick = vm::togglePlayPause,
-                    iconSize = 27.dp,
-                )
-            }
+            MiniPlayPauseButton(playback, vm)
             TactileGlassIcon(
                 iconName = "skip-forward",
                 description = "下一首",
@@ -386,6 +358,77 @@ internal fun LiquidMiniPlayer(
                     .clip(CircleShape).background(colors.warningText),
             )
         }
+        }
+    }
+}
+
+/**
+ * Mini-player transport key: same magic-replace play↔pause morph as the full
+ * player ([MochiMorphIcon]), kept composed while buffering paints the spinner
+ * on top so resuming still morphs play→pause instead of popping. No press
+ * grow / spring-back on the glyph.
+ */
+@Composable
+private fun MiniPlayPauseButton(playback: PlaybackUi, vm: AppleViewModel) {
+    val colors = LocalAppleColors.current
+    val isPlaying = playback.isPlaying
+    val buffering = playback.isBuffering && playback.error == null
+    var spinnerLatched by remember { mutableStateOf(buffering) }
+    LaunchedEffect(buffering, isPlaying, playback.error != null) {
+        when {
+            buffering -> spinnerLatched = true
+            isPlaying || playback.error != null -> spinnerLatched = false
+            spinnerLatched -> {
+                delay(160)
+                spinnerLatched = false
+            }
+        }
+    }
+    val spinnerVisible = (buffering || spinnerLatched) && !isPlaying && playback.error == null
+    val playOffset by animateFloatAsState(
+        targetValue = if (isPlaying) 0f else 1f,
+        animationSpec = ui.feice.mochi.effect.content.MochiMorphIconDefaults.Spring,
+        label = "miniPlayGlyphOffset",
+    )
+    val tint = colors.textPrimary
+    val buttonColors = ui.feice.mochi.basic.MochiButtonDefaults.colors(ui.feice.mochi.basic.MochiButtonStyle.Text).copy(
+        container = Color.Transparent,
+        content = tint,
+        pressedContainer = tint.copy(alpha = 0.10f),
+        glow = tint.copy(alpha = 0.12f),
+    )
+    val steadyPress = remember { ui.feice.mochi.basic.MochiButtonDefaults.behavior(pressScale = 1f, follow = 0.dp) }
+    ui.feice.mochi.basic.MochiIconButton(
+        onClick = vm::togglePlayPause,
+        modifier = Modifier.semantics {
+            contentDescription = when {
+                buffering -> "正在缓冲"
+                isPlaying -> "暂停"
+                else -> "播放"
+            }
+        },
+        style = ui.feice.mochi.basic.MochiButtonStyle.Text,
+        colors = buttonColors,
+        size = 42.dp,
+        behavior = steadyPress,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            ui.feice.mochi.effect.content.MochiMorphIcon(
+                icon = rememberCtIcon(if (isPlaying) "pause" else "play", ui.feice.mochi.icons.MochiIconStyle.Filled),
+                tint = tint,
+                size = 27.dp,
+                modifier = Modifier.graphicsLayer {
+                    translationX = playOffset * 0.7.dp.toPx()
+                    alpha = if (spinnerVisible) 0f else 1f
+                },
+            )
+            if (spinnerVisible) {
+                ui.feice.mochi.basic.MochiActivityIndicator(
+                    color = colors.accent,
+                    size = 19.dp,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
         }
     }
 }

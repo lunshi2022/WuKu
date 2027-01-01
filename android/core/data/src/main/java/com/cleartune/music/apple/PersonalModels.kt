@@ -34,17 +34,6 @@ data class OfficialListening(
     val loadedAt: Long,
 )
 
-/** Official account play history page state; entirely separate from local 「最近播放」. */
-data class OfficialPlayHistoryUi(
-    val entries: List<OfficialPlayHistoryEntry> = emptyList(),
-    val loading: Boolean = false,
-    val loadingMore: Boolean = false,
-    val error: String? = null,
-    val hasMore: Boolean = false,
-    val nextBp: String? = null,
-    val loadedAt: Long = 0L,
-)
-
 data class AccountPlaylist(
     val listId: String,
     val gid: String,
@@ -87,9 +76,6 @@ data class PersonalUiState(
     val operationInProgress: Boolean = false,
     /** Full cumulative official board; the profile itself only previews its first few songs. */
     val officialRankingOpen: Boolean = false,
-    /** Official account play-history list (cloud, read-only), distinct from local recents. */
-    val officialHistoryOpen: Boolean = false,
-    val officialHistory: OfficialPlayHistoryUi = OfficialPlayHistoryUi(),
     val notice: String? = null,
     /** Transient: the stored KuGou session was rejected and has been cleared. */
     val sessionExpired: Boolean = false,

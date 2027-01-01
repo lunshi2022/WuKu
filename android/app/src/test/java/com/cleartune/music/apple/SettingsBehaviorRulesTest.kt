@@ -59,7 +59,16 @@ class SettingsBehaviorRulesTest {
         assertEquals("512 B", formatCacheBytes(512L))
         assertEquals("2 KB", formatCacheBytes(2048L))
         assertEquals("1.5 MB", formatCacheBytes(1_572_864L))
-        assertEquals("1.00 GB", formatCacheBytes(1024L * 1024L * 1024L))
+        assertEquals("1.0 GB", formatCacheBytes(1024L * 1024L * 1024L))
+    }
+
+    @Test
+    fun cacheUsageShowsUsedOverLimit() {
+        assertEquals(
+            "1.5 MB / 160.0 MB",
+            formatCacheUsage(1_572_864L, 160L * 1024L * 1024L),
+        )
+        assertEquals("0 B / 160.0 MB", formatCacheUsage(-1L, 160L * 1024L * 1024L))
     }
 
     @Test

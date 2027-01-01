@@ -9,6 +9,7 @@ import androidx.activity.viewModels
 import com.cleartune.music.apple.AppleArtLoader
 import com.cleartune.music.apple.AppleViewModel
 import com.cleartune.music.apple.ClearTuneAppleRoot
+import com.cleartune.music.apple.PlaybackSession
 
 /**
  * Single-activity entry point for the 无酷 2.8 Apple-Music-inspired client.
@@ -25,7 +26,12 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             appleViewModel.handleOpenPlayerIntent(intent)
         }
-        setContent { ClearTuneAppleRoot(appleViewModel) }
+        // Brand splash only on a genuinely fresh task launch: never on
+        // Activity recreation, never when a notification opens the player
+        // directly (the system splash still paints the matching warm colour).
+        val brandSplash = savedInstanceState == null &&
+            intent?.action != PlaybackSession.ACTION_OPEN_PLAYER
+        setContent { ClearTuneAppleRoot(appleViewModel, brandSplash = brandSplash) }
     }
 
     override fun onNewIntent(intent: Intent) {

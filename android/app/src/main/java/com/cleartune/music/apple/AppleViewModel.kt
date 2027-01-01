@@ -29,6 +29,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,11 +37,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -111,13 +114,9 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
     private val commentCountInFlight = mutableSetOf<String>()
     private var repliesJob: Job? = null
     private var repliesGeneration = 0
-    private var toastJob: Job? = null
     private var toastSeq = 0L
     private var toastUndo: (() -> Unit)? = null
-    private var toastRemainingMs = 0L
-    private var toastStartedAtMs = 0L
     private var personalJob: Job? = null
-    private var officialHistoryJob: Job? = null
     private var followArtistsJob: Job? = null
     private var librarySyncJob: Job? = null
     private var dailyJob: Job? = null
@@ -128,10 +127,19 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
     private val detailCache = DetailMemoryCache()
     internal val searchScrollMemory = SearchScrollMemory()
     private var lastCheckpoint: PlaybackCheckpoint? = null
+    /** Account 「我喜欢」 list id learned from a real account listing; cleared on login/logout/error. */
+    private var cachedLikedListId: String? = null
+    /**
+     * Recent local heart writes (still in flight or newer than upstream's
+     * propagation window). A library sync must not overwrite them with a stale
+     * cloud snapshot and flip the heart back.
+     */
+    private val localFavoriteWrites = mutableMapOf<String, LocalFavoriteWrite>()
     private var lastCheckpointAtMs = 0L
     private var awaitingRestore: PlaybackCheckpoint? = null
     private var prefetchedArtworkQueueKey: String? = null
     private val coverBackfillInFlight = mutableSetOf<String>()
+    private val localArchiveCoverInFlight = mutableSetOf<String>()
 
     /** Closures handed to the playback service so the notification favorite key uses the real sync path. */
     private val notificationFavoriteState: () -> Boolean = {
@@ -1218,7 +1226,7 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
         _state.update {
             it.copy(
                 settingsOpen = false,
-                personal = it.personal.copy(open = false, officialRankingOpen = false, officialHistoryOpen = false),
+                personal = it.personal.copy(open = false, officialRankingOpen = false),
                 selectedSong = null,
                 songMenuAnchor = null,
                 addToSong = null,
@@ -2061,9 +2069,11 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
         }
         val browseInFlight = browseJob?.isActive == true
         if (!browseInFlight) {
+            val browse = current.browse
             when {
-                current.browse == null && !current.browseLoading -> loadBrowse(silent = true)
-                current.browse != null && RefreshPolicy.isSectionStale(lastBrowseFetchedAtMs, now) -> loadBrowse(silent = true)
+                browse == null && !current.browseLoading -> loadBrowse(silent = true)
+                browse != null && (browse.partialFailures.isNotEmpty() ||
+                    RefreshPolicy.isSectionStale(lastBrowseFetchedAtMs, now)) -> loadBrowse(silent = true)
             }
         }
     }
@@ -2145,6 +2155,8 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
      */
     private fun expireAccountSession() {
         if (_state.value.account == null) return
+        cachedLikedListId = null
+        localFavoriteWrites.clear()
         personalJob?.cancel()
         librarySyncJob?.cancel()
         clearPopularPicks()
@@ -2162,8 +2174,6 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
                 personal = it.personal.copy(
                     official = null,
                     officialLoading = false,
-                    officialHistoryOpen = false,
-                    officialHistory = OfficialPlayHistoryUi(),
                     syncLoading = false,
                     syncError = null,
                     collected = emptyList(),
@@ -2296,6 +2306,8 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
                             return
                         }
                         store.saveSession(token)
+                        cachedLikedListId = null
+                        localFavoriteWrites.clear()
                         val nextAccount = result.account ?: _state.value.account
                         _state.update {
                             val latest = it.qr ?: return@update it
@@ -2350,6 +2362,8 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun logout() {
+        cachedLikedListId = null
+        localFavoriteWrites.clear()
         dailyJob?.cancel()
         personalJob?.cancel()
         librarySyncJob?.cancel()
@@ -2367,7 +2381,7 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
                     daily = null,
                     dailyLoading = true,
                     dailyError = null,
-                    personal = it.personal.copy(open = false, official = null, collected = emptyList(), collectedAlbums = emptyList(), officialRankingOpen = false, officialHistoryOpen = false, officialHistory = OfficialPlayHistoryUi(), sessionExpired = false),
+                    personal = it.personal.copy(open = false, official = null, collected = emptyList(), collectedAlbums = emptyList(), officialRankingOpen = false, sessionExpired = false),
                     librarySubPage = null,
                     tab = AppleTab.LISTEN_NOW,
                     followedArtistIds = emptySet(),
@@ -2394,8 +2408,14 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
     /** [silent] only mutes first-load failure toasts; [userInitiated] bypasses the stale window and toasts refresh failures. */
     fun loadBrowse(silent: Boolean = false, userInitiated: Boolean = false) {
         if (browseJob?.isActive == true) return
-        val hasData = _state.value.browse != null
-        if (hasData && !userInitiated && !RefreshPolicy.isSectionStale(lastBrowseFetchedAtMs, System.currentTimeMillis())) {
+        val currentBrowse = _state.value.browse
+        val hasData = currentBrowse != null
+        // A partially failed browse fetch must be retried on the next foreground
+        // or section visit even inside the normal stale window.
+        val hasPartialFailure = currentBrowse?.partialFailures?.isNotEmpty() == true
+        if (hasData && !userInitiated && !hasPartialFailure &&
+            !RefreshPolicy.isSectionStale(lastBrowseFetchedAtMs, System.currentTimeMillis())
+        ) {
             return
         }
         _state.update {
@@ -2409,14 +2429,15 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val data = api.browse()
                 lastBrowseFetchedAtMs = System.currentTimeMillis()
-                _state.update {
-                    it.copy(
-                        browse = data,
+                _state.update { current ->
+                    val merged = BrowseFeedRules.merge(current.browse, data)
+                    current.copy(
+                        browse = merged,
                         browseLoading = false,
                         browseRefreshing = false,
                         // Hot-search trends may still have loaded for Search; the
                         // rank page itself has content only when charts arrived.
-                        browseError = if (data.charts.isEmpty()) "酷狗排行榜暂时没有返回内容，请稍后重试。" else null,
+                        browseError = if (merged.charts.isEmpty()) "酷狗排行榜暂时没有返回内容，请稍后重试。" else null,
                     )
                 }
             } catch (error: ApiException) {
@@ -2429,8 +2450,8 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
                         browseError = if (hasStaleData) null else error.message,
                     )
                 }
-                if (hasStaleData && userInitiated) showEvent("排行榜刷新失败：${error.message}")
-                else if (!silent && !hasStaleData) showEvent("排行榜加载失败")
+                if (hasStaleData && userInitiated) showEvent("刷新失败：${error.message}")
+                else if (!silent && !hasStaleData) showEvent("加载失败：${error.message}")
             }
         }
     }
@@ -2931,7 +2952,7 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
         val defaultDescription = when (route) {
             is DetailRoute.Daily -> ""
             is DetailRoute.PopularPicks -> ""
-            is DetailRoute.Chart -> route.description.ifBlank { route.subtitle }
+            is DetailRoute.Chart -> route.description
             is DetailRoute.RemotePlaylist -> route.playlist.description
             is DetailRoute.CollectedPlaylist -> ""
             is DetailRoute.Local -> ""
@@ -3336,50 +3357,113 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
 
     fun isFavorite(song: Song): Boolean = _state.value.library.favorites.any { it.id == song.id }
 
+    /** Looks up and caches the real 「我喜欢」 list id so each like costs one write. */
+    private suspend fun resolveLikedListId(forceRefresh: Boolean = false): String {
+        if (!forceRefresh) cachedLikedListId?.takeIf { it.isNotBlank() }?.let { return it }
+        val liked = api.accountPlaylists().firstOrNull { it.isLiked && it.listId.isNotBlank() }
+            ?: throw ApiException("酷狗账号中未找到「我喜欢」歌单，请尝试重新登录。", "LIKED_PLAYLIST_MISSING", 404)
+        cachedLikedListId = liked.listId
+        return liked.listId
+    }
+
+    /**
+     * Single-song favorite. The heart flips (and persists) immediately; for a
+     * signed-in account the real 「我喜欢」 cloud write runs in the background
+     * and rolls the optimistic state back only if upstream rejects it.
+     */
     fun toggleFavorite(song: Song) {
+        changeFavorite(song, targetLiked = !isFavorite(song), fromUndo = false)
+    }
+
+    /**
+     * Undo always restores an explicit target state instead of toggling again.
+     * A stale cloud sync may have flipped the local heart in between, so a
+     * toggle would repeat the opposite write (and repeat the same toast).
+     */
+    private fun restoreFavorite(song: Song, liked: Boolean) {
+        changeFavorite(song, targetLiked = liked, fromUndo = true)
+    }
+
+    private fun changeFavorite(song: Song, targetLiked: Boolean, fromUndo: Boolean) {
         if (!canStartFavoriteToggle(song.id, _state.value.favoritePendingIds)) return
+        val library = _state.value.library
+        val currentlyLiked = library.favorites.any { it.id == song.id }
+        fun favoritesWith(favorites: List<Song>, liked: Boolean): List<Song> =
+            if (liked) listOf(song) + favorites.filterNot { it.id == song.id }
+            else favorites.filterNot { it.id == song.id }
         if (_state.value.account?.authenticated == true) {
-            val currentlyLiked = _state.value.library.favorites.any { it.id == song.id }
-            _state.update { it.copy(favoritePendingIds = it.favoritePendingIds + song.id) }
+            val next = library.copy(favorites = favoritesWith(library.favorites, targetLiked))
+            store.saveLibrary(next)
+            recordFavoriteLocalWrite(song, targetLiked, pending = true)
+            _state.update { it.copy(library = next, favoritePendingIds = it.favoritePendingIds + song.id) }
+            PlaybackSession.refreshNotification()
             viewModelScope.launch {
                 try {
-                    val liked = api.accountPlaylists().firstOrNull { it.isLiked }
-                        ?: throw ApiException("酷狗账号中未找到「我喜欢」歌单，请尝试重新登录。", "LIKED_PLAYLIST_MISSING", 404)
-                    if (currentlyLiked) {
-                        api.cloudRemoveTrackFromPlaylist(liked.listId, song)
+                    val likedListId = resolveLikedListId()
+                    if (targetLiked) api.cloudAddTrackToPlaylist(likedListId, song)
+                    else api.cloudRemoveTrackFromPlaylist(likedListId, song)
+                    recordFavoriteLocalWrite(song, targetLiked, pending = false)
+                    _state.update { it.copy(favoritePendingIds = it.favoritePendingIds - song.id) }
+                    val message = if (targetLiked) "已同步到酷狗「我喜欢」" else "已从酷狗「我喜欢」移除"
+                    if (fromUndo) {
+                        showToast(if (targetLiked) "已恢复到酷狗「我喜欢」" else message)
                     } else {
-                        api.cloudAddTrackToPlaylist(liked.listId, song)
+                        showUndoToast(message) {
+                            restoreFavorite(song, !targetLiked)
+                        }
                     }
-                    val next = _state.value.library.copy(
-                        favorites = if (currentlyLiked) _state.value.library.favorites.filterNot { it.id == song.id }
-                        else listOf(song) + _state.value.library.favorites.filterNot { it.id == song.id },
-                    )
-                    store.saveLibrary(next)
-                    _state.update { it.copy(library = next, favoritePendingIds = it.favoritePendingIds - song.id) }
-                    PlaybackSession.refreshNotification()
-                    showUndoToast(if (currentlyLiked) "已从酷狗「我喜欢」移除" else "已同步到酷狗「我喜欢」") {
-                        toggleFavorite(song)
-                    }
+                } catch (error: CancellationException) {
+                    throw error
                 } catch (error: Exception) {
+                    cachedLikedListId = null
+                    if (localFavoriteWrites[song.id]?.pending == true) localFavoriteWrites.remove(song.id)
+                    val current = _state.value.library
+                    val reverted = current.copy(favorites = favoritesWith(current.favorites, currentlyLiked))
+                    store.saveLibrary(reverted)
+                    _state.update { it.copy(library = reverted, favoritePendingIds = it.favoritePendingIds - song.id) }
+                    PlaybackSession.refreshNotification()
                     if (isSessionExpired(error)) expireAccountSession()
                     else showEvent("红心同步失败：${(error as? ApiException)?.message ?: "请稍后重试"}")
-                } finally {
-                    _state.update { it.copy(favoritePendingIds = it.favoritePendingIds - song.id) }
                 }
             }
             return
         }
-        val library = _state.value.library
-        val exists = library.favorites.any { it.id == song.id }
-        val next = library.copy(
-            favorites = if (exists) library.favorites.filterNot { it.id == song.id } else listOf(song) + library.favorites,
-        )
+        val next = library.copy(favorites = favoritesWith(library.favorites, targetLiked))
         store.saveLibrary(next)
         _state.update { it.copy(library = next) }
         PlaybackSession.refreshNotification()
-        showUndoToast(if (exists) "已从喜爱的歌曲中移除" else "已添加到喜爱的歌曲") {
-            toggleFavorite(song)
+        val message = if (targetLiked) "已添加到喜爱的歌曲" else "已从喜爱的歌曲中移除"
+        if (fromUndo) {
+            showToast(message)
+        } else {
+            showUndoToast(message) {
+                restoreFavorite(song, !targetLiked)
+            }
         }
+    }
+
+    private fun recordFavoriteLocalWrite(song: Song, liked: Boolean, pending: Boolean) {
+        val now = System.currentTimeMillis()
+        localFavoriteWrites[song.id] = LocalFavoriteWrite(song, liked, now, pending)
+        localFavoriteWrites.entries.removeAll { !it.value.pending && now - it.value.atMs > FAVORITE_WRITE_MEMORY_MS }
+    }
+
+    /**
+     * Merges a cloud 「我喜欢」 fetch with local writes that are still in
+     * flight or landed after the upstream read (Kugou cloud lists take several
+     * seconds to propagate a write). Without this the sync's stale snapshot
+     * flips the heart back and a following undo would repeat the same write.
+     */
+    private fun mergeSyncedFavorites(cloudFavorites: List<Song>, syncStartedAt: Long): List<Song> {
+        val now = System.currentTimeMillis()
+        val merged = mergeSyncedFavorites(
+            cloudFavorites = cloudFavorites,
+            localWrites = localFavoriteWrites.values,
+            syncStartedAt = syncStartedAt,
+            now = now,
+        )
+        localFavoriteWrites.entries.removeAll { !it.value.pending && now - it.value.atMs > FAVORITE_WRITE_MEMORY_MS }
+        return merged
     }
 
     private fun applyFavoriteState(songs: List<Song>, favorite: Boolean) {
@@ -3399,8 +3483,9 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Batch favorite keeps the same truth as the single toggle: guests update
-     * local favorites, signed-in accounts write each changed track to the
-     * official 「我喜欢」 playlist and mirror only confirmed successes.
+     * local favorites, signed-in accounts apply the selection immediately and
+     * then write each changed track to the official 「我喜欢」 playlist,
+     * rolling back only the tracks upstream did not confirm.
      */
     fun setFavoriteForSongs(songs: List<Song>, favorite: Boolean) {
         val unique = songs.distinctBy { it.id }
@@ -3408,32 +3493,49 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
         val favorites = _state.value.library.favorites
         val targets = unique.filter { song -> favorites.any { it.id == song.id } != favorite }
         if (targets.isEmpty()) {
-            showToast(if (favorite) "所选歌曲已全部在喜爱中" else "所选歌曲都不在喜爱中")
+            showToast(if (favorite) "所选歌曲均已收藏" else "所选歌曲均未收藏")
             return
         }
+        applyFavoriteState(targets, favorite)
         if (_state.value.account?.authenticated != true) {
-            applyFavoriteState(targets, favorite)
-            showToast(if (favorite) "已喜爱 ${targets.size} 首" else "已取消喜爱 ${targets.size} 首")
+            showToast(if (favorite) "已收藏 ${targets.size} 首" else "已取消收藏 ${targets.size} 首")
             return
         }
         val ids = targets.map { it.id }.toSet()
         _state.update { it.copy(favoritePendingIds = it.favoritePendingIds + ids) }
         viewModelScope.launch {
             val done = mutableListOf<Song>()
+            var firstError: Exception? = null
             try {
-                val liked = api.accountPlaylists().firstOrNull { it.isLiked }
-                    ?: throw ApiException("酷狗账号中未找到「我喜欢」歌单，请尝试重新登录。", "LIKED_PLAYLIST_MISSING", 404)
+                val likedListId = resolveLikedListId()
                 for (song in targets) {
-                    if (favorite) api.cloudAddTrackToPlaylist(liked.listId, song)
-                    else api.cloudRemoveTrackFromPlaylist(liked.listId, song)
-                    done += song
+                    try {
+                        if (favorite) api.cloudAddTrackToPlaylist(likedListId, song)
+                        else api.cloudRemoveTrackFromPlaylist(likedListId, song)
+                        done += song
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        if (isSessionExpired(error)) throw error
+                        if (firstError == null) firstError = error
+                    }
                 }
-                applyFavoriteState(done, favorite)
-                showToast(if (favorite) "已同步 ${done.size} 首到酷狗「我喜欢」" else "已从酷狗「我喜欢」移除 ${done.size} 首")
+                val failed = targets.filter { song -> done.none { it.id == song.id } }
+                if (failed.isNotEmpty()) applyFavoriteState(failed, !favorite)
+                if (done.isNotEmpty()) {
+                    showToast(if (favorite) "已同步 ${done.size} 首到酷狗「我喜欢」" else "已从酷狗「我喜欢」移除 ${done.size} 首")
+                }
+                if (failed.isNotEmpty()) {
+                    showEvent("有 ${failed.size} 首同步失败：${(firstError as? ApiException)?.message ?: "请稍后重试"}")
+                }
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
-                if (done.isNotEmpty()) applyFavoriteState(done, favorite)
+                cachedLikedListId = null
+                val notDone = targets.filter { song -> done.none { it.id == song.id } }
+                if (notDone.isNotEmpty()) applyFavoriteState(notDone, !favorite)
                 if (isSessionExpired(error)) expireAccountSession()
-                else showEvent("批量喜爱同步失败：${(error as? ApiException)?.message ?: "请稍后重试"}")
+                else showEvent("批量收藏同步失败：${(error as? ApiException)?.message ?: "请稍后重试"}")
             } finally {
                 _state.update { it.copy(favoritePendingIds = it.favoritePendingIds - ids) }
             }
@@ -4072,6 +4174,60 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
             LocalListeningAggregator.attachCovers(raw, localCoverLookup())
         }.getOrDefault(LocalArchiveSummary())
         _state.update { it.copy(personal = it.personal.copy(local = summary)) }
+        backfillLocalArchiveCovers(summary.topSongs)
+    }
+
+    /**
+     * Older local rows may have been recorded without artwork. Resolve those
+     * through the same strict official-search matcher used for library rows,
+     * persist only real HTTPS covers back onto the local archive rows and
+     * refresh the visible summary once they land.
+     */
+    private fun backfillLocalArchiveCovers(stats: List<LocalSongStat>) {
+        val missing = stats.filter {
+            !it.coverUrl.startsWith("https://") &&
+                it.hash.isNotBlank() &&
+                it.title.isNotBlank() &&
+                it.artist.isNotBlank() &&
+                it.artist != "未知歌手"
+        }.distinctBy { it.hash.uppercase(Locale.ROOT) }
+            .filter { localArchiveCoverInFlight.add(it.hash.uppercase(Locale.ROOT)) }
+        if (missing.isEmpty()) return
+        val targets = missing.map { stat ->
+            val key = stat.hash.uppercase(Locale.ROOT)
+            Song(
+                id = "local_$key",
+                title = stat.title,
+                artist = stat.artist,
+                album = "",
+                hash = stat.hash,
+                coverUrl = "",
+                durationMs = 0L,
+                audioId = "",
+                albumId = "",
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val resolved = runCatching { api.resolveMissingCovers(targets) }.getOrDefault(emptyMap())
+                var changed = false
+                for (stat in missing) {
+                    val key = stat.hash.uppercase(Locale.ROOT)
+                    val cover = resolved[key] ?: resolved["local_$key"] ?: continue
+                    if (cover.startsWith("https://")) {
+                        listeningArchive.updateCover(stat.songId, cover)
+                        changed = true
+                    }
+                }
+                if (changed) {
+                    refreshLocalArchive()
+                    val urls = resolved.values.filter { it.startsWith("https://") }.distinct()
+                    if (urls.isNotEmpty()) AppleArtLoader.prefetch(urls, AppleArtLoader.PREFETCH_SMALL_SIZE)
+                }
+            } finally {
+                missing.forEach { localArchiveCoverInFlight.remove(it.hash.uppercase(Locale.ROOT)) }
+            }
+        }
     }
 
     /** Public artwork lookup from the device library only; never hits the network. */
@@ -4101,15 +4257,12 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closePersonalCenter() {
         personalJob?.cancel()
-        officialHistoryJob?.cancel()
         _state.update {
             it.copy(
                 personal = it.personal.copy(
                     open = false,
                     officialRankingOpen = false,
-                    officialHistoryOpen = false,
                     officialLoading = false,
-                    officialHistory = it.personal.officialHistory.copy(loading = false, loadingMore = false),
                 ),
             )
         }
@@ -4123,97 +4276,6 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeOfficialRanking() {
         _state.update { it.copy(personal = it.personal.copy(officialRankingOpen = false)) }
-    }
-
-    /** Opens the cloud play-history page (read-only) and loads its newest page. */
-    fun openOfficialHistory() {
-        if (_state.value.account?.authenticated != true) {
-            showEvent("请先登录酷狗账号，再查看官方播放历史")
-            return
-        }
-        _state.update { it.copy(personal = it.personal.copy(officialHistoryOpen = true)) }
-        loadOfficialHistory(reset = true)
-    }
-
-    fun closeOfficialHistory() {
-        officialHistoryJob?.cancel()
-        _state.update {
-            it.copy(personal = it.personal.copy(officialHistoryOpen = false, officialHistory = it.personal.officialHistory.copy(loading = false, loadingMore = false)))
-        }
-    }
-
-    fun refreshOfficialHistory() {
-        if (_state.value.account?.authenticated != true) return
-        loadOfficialHistory(reset = true)
-    }
-
-    fun loadMoreOfficialHistory() {
-        loadOfficialHistory(reset = false)
-    }
-
-    private fun loadOfficialHistory(reset: Boolean) {
-        if (_state.value.account?.authenticated != true) return
-        val current = _state.value.personal.officialHistory
-        if (!reset && (current.loading || current.loadingMore || !current.hasMore || current.nextBp.isNullOrBlank())) return
-        val bp = if (reset) null else current.nextBp
-        if (reset) officialHistoryJob?.cancel()
-        _state.update {
-            val history = it.personal.officialHistory
-            it.copy(
-                personal = it.personal.copy(
-                    officialHistory = history.copy(
-                        entries = if (reset) emptyList() else history.entries,
-                        loading = reset,
-                        loadingMore = !reset,
-                        error = null,
-                        hasMore = if (reset) false else history.hasMore,
-                        nextBp = if (reset) null else history.nextBp,
-                    ),
-                ),
-            )
-        }
-        officialHistoryJob = viewModelScope.launch {
-            try {
-                val page = api.officialPlayHistory(bp)
-                _state.update { state ->
-                    val history = state.personal.officialHistory
-                    val existing = if (reset) emptyList() else history.entries
-                    val seen = existing.map { "${it.song.id}|${it.playedAtSec}" }.toHashSet()
-                    val merged = existing + page.entries.filterNot { "${it.song.id}|${it.playedAtSec}" in seen }
-                    state.copy(
-                        personal = state.personal.copy(
-                            officialHistory = history.copy(
-                                entries = merged,
-                                loading = false,
-                                loadingMore = false,
-                                error = null,
-                                hasMore = page.hasMore && page.bp.isNotBlank() && page.entries.isNotEmpty(),
-                                nextBp = page.bp.takeIf { it.isNotBlank() },
-                                loadedAt = System.currentTimeMillis(),
-                            ),
-                        ),
-                    )
-                }
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                if (isSessionExpired(error)) {
-                    expireAccountSession()
-                    return@launch
-                }
-                _state.update {
-                    val history = it.personal.officialHistory
-                    it.copy(
-                        personal = it.personal.copy(
-                            officialHistory = history.copy(
-                                loading = false,
-                                loadingMore = false,
-                                error = (error as? ApiException)?.message ?: "官方播放历史暂时不可用",
-                            ),
-                        ),
-                    )
-                }
-            }
-        }
     }
 
     fun refreshPersonalCenter() {
@@ -4269,6 +4331,7 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
         if (_state.value.account?.authenticated != true) return
         if (librarySyncJob?.isActive == true) return
         librarySyncJob = viewModelScope.launch {
+            val syncStartedAt = System.currentTimeMillis()
             _state.update { it.copy(personal = it.personal.copy(syncLoading = true, syncError = null)) }
             var uploadedFavorites = 0
             var uploadedPlaylists = 0
@@ -4276,6 +4339,7 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
                 val hadOfficialCache = store.cloudLibrarySyncedAt() > 0L
                 var lists = api.accountPlaylists()
                 val likedId = lists.firstOrNull { it.isLiked }?.listId
+                if (!likedId.isNullOrBlank()) cachedLikedListId = likedId
                 var favorites = if (likedId != null) api.accountPlaylistTracks(likedId) else emptyList()
                 val failedFavorites = mutableListOf<Song>()
                 if (!hadOfficialCache) {
@@ -4361,9 +4425,13 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
                 // A logout/expiry can land while the last network read was in
                 // flight; never write the old account's library back afterwards.
                 if (_state.value.account?.authenticated != true) return@launch
-                val pendingLocal = working.playlists.filter { it.remoteListId == null }
-                val mergedFavorites = (favorites + failedFavorites).distinctBy { it.id }
-                val nextLibrary = working.copy(favorites = mergedFavorites, playlists = mirroredOwned + pendingLocal)
+                val latestLibrary = _state.value.library
+                val pendingLocal = latestLibrary.playlists.filter { it.remoteListId == null }
+                val mergedFavorites = mergeSyncedFavorites(favorites + failedFavorites, syncStartedAt)
+                val nextLibrary = latestLibrary.copy(
+                    favorites = mergedFavorites,
+                    playlists = mirroredOwned + pendingLocal,
+                )
                 store.saveLibrary(nextLibrary)
                 store.markCloudLibrarySynced(now)
                 _state.update {
@@ -4443,13 +4511,13 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (snapshot.dailyCollecting) return
         val title = dailyCollectionTitle(snapshot.daily?.date.orEmpty())
-        val existing = snapshot.library.playlists.firstOrNull { it.name == title }
+        val existing = dailyCollectionPlaylist(snapshot.daily?.date.orEmpty(), snapshot.library.playlists)
         if (dailyCollectionComplete(songs, existing)) {
-            showEvent("本期每日推荐已收藏在歌单「$title」")
+            showEvent("本期每日推荐已收藏在歌单「${existing?.name ?: title}」")
             return
         }
         if (existing != null && (existing.remoteListId == null || snapshot.account?.authenticated != true)) {
-            showEvent("已有同名歌单「$title」，请先处理原歌单后再收藏")
+            showEvent("已有同名歌单「${existing.name}」，请先处理原歌单后再收藏")
             return
         }
         _state.update { it.copy(dailyCollecting = true) }
@@ -4487,6 +4555,55 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Cancels a complete daily collection: guests remove the local playlist,
+     * signed-in accounts delete the private cloud playlist created for this
+     * batch and its local mirror through the verified delete write. State only
+     * changes after the cloud delete succeeds.
+     */
+    fun uncollectDailyPlaylist() {
+        val snapshot = _state.value
+        val songs = snapshot.detailSongs.ifEmpty { snapshot.daily?.items.orEmpty() }.distinctBy { it.id }
+        val existing = dailyCollectionPlaylist(snapshot.daily?.date.orEmpty(), snapshot.library.playlists)
+        val title = existing?.name ?: dailyCollectionTitle(snapshot.daily?.date.orEmpty())
+        if (existing == null || !dailyCollectionComplete(songs, existing)) {
+            showEvent("当前每日推荐还没有收藏")
+            return
+        }
+        if (snapshot.dailyCollecting) return
+        val remoteListId = existing.remoteListId
+        if (remoteListId != null) {
+            if (snapshot.account?.authenticated != true) {
+                showEvent("请先登录酷狗账号，再取消收藏云歌单")
+                return
+            }
+            _state.update { it.copy(dailyCollecting = true) }
+            viewModelScope.launch {
+                try {
+                    api.cloudDeletePlaylist(remoteListId, 0)
+                    val next = _state.value.library.copy(
+                        playlists = _state.value.library.playlists.filterNot { it.id == existing.id },
+                    )
+                    store.saveLibrary(next)
+                    _state.update { it.copy(library = next) }
+                    showEvent("已取消收藏「$title」")
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    if (isSessionExpired(error)) expireAccountSession()
+                    else showEvent("取消收藏失败：${(error as? ApiException)?.message ?: "请稍后重试"}")
+                } finally {
+                    _state.update { it.copy(dailyCollecting = false) }
+                }
+            }
+            return
+        }
+        val next = snapshot.library.copy(playlists = snapshot.library.playlists.filterNot { it.id == existing.id })
+        store.saveLibrary(next)
+        _state.update { it.copy(library = next) }
+        showEvent("已取消收藏「$title」")
+    }
+
     private suspend fun createDailyPlaylistInCloud(title: String, songs: List<Song>) {
         showEvent("正在把本期 ${songs.size} 首收藏为私有云歌单…")
         val beforeIds = api.accountPlaylists().filter { it.isOwnedEditable }.map { it.listId }.toSet()
@@ -4495,7 +4612,7 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
         var attempts = 0
         while (created == null && attempts < 15) {
             attempts++
-            delay(800)
+            delay(if (attempts == 1) 300L else 600L)
             created = api.accountPlaylists().firstOrNull {
                 it.isOwnedEditable && it.name == title && it.listId !in beforeIds
             }
@@ -4540,19 +4657,34 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
         showDailyCloudResult(target.name, merged.count { saved -> songs.any { it.id == saved.id } }, songs.size)
     }
 
-    /** One real upstream add per missing track; failures stay missing for an explicit retry. */
-    private suspend fun addDailyTracks(listId: String, songs: List<Song>): List<Song> {
-        val added = mutableListOf<Song>()
-        for (song in songs) {
-            try {
-                api.cloudAddTrackToPlaylist(listId, song)
-                added += song
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                // Continue with the remaining real tracks; report the exact partial total below.
+    /**
+     * One real upstream add per missing track, at most [DAILY_ADD_CONCURRENCY]
+     * requests in flight at once so a 60-song batch no longer takes 60 serial
+     * round trips; failures stay missing for an explicit retry.
+     */
+    private suspend fun addDailyTracks(listId: String, songs: List<Song>): List<Song> = coroutineScope {
+        if (songs.isEmpty()) return@coroutineScope emptyList()
+        val confirmed = BooleanArray(songs.size)
+        val nextIndex = AtomicInteger(0)
+        val workers = List(minOf(DAILY_ADD_CONCURRENCY, songs.size)) {
+            launch(Dispatchers.IO) {
+                while (true) {
+                    val index = nextIndex.getAndIncrement()
+                    if (index >= songs.size) break
+                    confirmed[index] = try {
+                        api.cloudAddTrackToPlaylist(listId, songs[index])
+                        true
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        // Continue with the remaining real tracks; report the exact partial total below.
+                        false
+                    }
+                }
             }
         }
-        return added
+        workers.joinAll()
+        songs.filterIndexed { index, _ -> confirmed[index] }
     }
 
     private fun saveDailyMirror(mirror: LocalPlaylist) {
@@ -4577,16 +4709,46 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
             showEvent("请先登录酷狗账号，再收藏歌单")
             return
         }
+        val gid = playlist.id
+        if (gid in _state.value.collectPendingGids) return
+        _state.update { it.copy(collectPendingGids = it.collectPendingGids + gid) }
         viewModelScope.launch {
             try {
                 api.cloudCollectPlaylist(playlist)
-                showEvent("已收藏到酷狗账号，正在刷新…")
-                delay(1200)
-                runCatching { refreshAccountCollections() }
-                syncAccountLibrary()
+                // Reflect the confirmed upstream write as soon as the account
+                // list shows it; short backoff replaces the fixed 1.2s wait
+                // plus a full library sync that made the button look stuck.
+                var confirmed = false
+                var attempts = 0
+                while (!confirmed && attempts < 5) {
+                    if (attempts > 0) delay(350L * attempts)
+                    attempts++
+                    val lists = runCatching { api.accountPlaylists() }.getOrNull() ?: continue
+                    if (lists.any { it.gid == gid || it.sourceGid == gid }) {
+                        _state.update { state ->
+                            state.copy(
+                                personal = state.personal.copy(
+                                    collected = lists.filter { entry -> entry.isCollectedPlaylist },
+                                    collectedAlbums = lists.filter { entry -> entry.isCollectedAlbum },
+                                ),
+                            )
+                        }
+                        confirmed = true
+                    }
+                }
+                if (confirmed) {
+                    showEvent("已收藏到酷狗账号")
+                } else {
+                    runCatching { refreshAccountCollections() }
+                    showEvent("已提交收藏请求，正在刷新资料库…")
+                }
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
                 if (isSessionExpired(error)) expireAccountSession()
                 else showEvent((error as? ApiException)?.message ?: "收藏歌单失败")
+            } finally {
+                _state.update { it.copy(collectPendingGids = it.collectPendingGids - gid) }
             }
         }
     }
@@ -4665,6 +4827,7 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
     /** Re-reads the account's collected playlists/albums after a collection write. */
     private suspend fun refreshAccountCollections() {
         val lists = api.accountPlaylists()
+        lists.firstOrNull { it.isLiked && it.listId.isNotBlank() }?.let { cachedLikedListId = it.listId }
         _state.update {
             it.copy(
                 personal = it.personal.copy(
@@ -4729,8 +4892,10 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
     fun clearLocalListeningArchive() {
         listeningArchive.clear()
         refreshLocalArchive()
-        showEvent("已清空本机听歌记录")
+        showEvent("已清空本机收听记录")
     }
+
+    fun remindClearLocalLongPress() = showEvent("长按 5 秒清空本机记录")
 
     // ------------------------------------------------------------------
     // Settings and transient messages
@@ -4757,16 +4922,21 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
         if (_state.value.artworkCache.clearing) return
         _state.update { it.copy(artworkCache = it.artworkCache.copy(clearing = true)) }
         viewModelScope.launch {
-            val remaining = withContext(Dispatchers.IO) {
-                ArtworkCacheManager.clear(getApplication())
-                ArtworkCacheManager.diskBytes(getApplication())
+            val app = getApplication<Application>()
+            val (before, remaining) = withContext(Dispatchers.IO) {
+                val before = ArtworkCacheManager.diskBytes(app)
+                ArtworkCacheManager.clear(app)
+                before to ArtworkCacheManager.diskBytes(app)
             }
             _state.update {
                 it.copy(
                     artworkCache = it.artworkCache.copy(diskBytes = remaining, loaded = true, clearing = false),
                 )
             }
-            showEvent("已清除封面缓存")
+            val freed = (before - remaining).coerceAtLeast(0L)
+            showEvent(
+                if (freed > 0L) "已清除封面缓存，释放 ${formatCacheBytes(freed)}" else "已清除封面缓存",
+            )
         }
     }
     fun selectSettingsTab(index: Int) = _state.update { if (it.settingsTab == index) it else it.copy(settingsTab = index) }
@@ -4960,17 +5130,21 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
         showToastInternal(title = title, actionLabel = actionLabel, durationMillis = durationMillis, onAction = onAction)
     }
 
+    /**
+     * The toast host owns the on-screen countdown (it starts once the capsule
+     * settles, pauses while held and dismisses itself when the ring finishes),
+     * so the ViewModel only publishes the toast and never races it with a
+     * second timer. [AppleToast.createdAtMs] lets a re-created bridge resume
+     * the remaining time or drop an already-expired toast.
+     */
     private fun showToastInternal(
         title: String,
         actionLabel: String?,
         durationMillis: Long,
         onAction: (() -> Unit)?,
     ) {
-        toastJob?.cancel()
         val id = ++toastSeq
         toastUndo = onAction
-        toastRemainingMs = durationMillis.coerceAtLeast(1L)
-        toastStartedAtMs = System.currentTimeMillis()
         _state.update {
             it.copy(
                 toast = AppleToast(
@@ -4978,41 +5152,14 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
                     title = title,
                     actionLabel = actionLabel,
                     durationMillis = durationMillis.coerceAtLeast(1L),
+                    createdAtMs = SystemClock.elapsedRealtime(),
                 ),
             )
         }
-        scheduleToastDismiss(id)
     }
 
-    private fun scheduleToastDismiss(id: Long) {
-        toastJob?.cancel()
-        toastStartedAtMs = System.currentTimeMillis()
-        toastJob = viewModelScope.launch {
-            delay(toastRemainingMs.coerceAtLeast(1L))
-            if (_state.value.toast?.id == id) {
-                toastUndo = null
-                _state.update { it.copy(toast = null) }
-            }
-        }
-    }
-
-    fun pauseToast() {
-        val toast = _state.value.toast ?: return
-        if (toastJob?.isActive != true) return
-        toastJob?.cancel()
-        val elapsed = (System.currentTimeMillis() - toastStartedAtMs).coerceAtLeast(0L)
-        toastRemainingMs = (toastRemainingMs - elapsed).coerceAtLeast(0L)
-    }
-
-    fun resumeToast() {
-        val toast = _state.value.toast ?: return
-        if (toastJob?.isActive == true) return
-        toastRemainingMs = maxOf(toastRemainingMs, 800L)
-        scheduleToastDismiss(toast.id)
-    }
-
+    /** Called by the host once the time is up or the bridge re-enters after expiry. */
     fun dismissToast() {
-        toastJob?.cancel()
         toastUndo = null
         _state.update { if (it.toast != null) it.copy(toast = null) else it }
     }
@@ -5020,7 +5167,6 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
     fun performToastAction() {
         val action = toastUndo
         val id = _state.value.toast?.id
-        toastJob?.cancel()
         toastUndo = null
         _state.update { if (it.toast?.id == id) it.copy(toast = null) else it }
         action?.invoke()
@@ -5030,6 +5176,42 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
 /** How often a sounding track checkpoints its progress while no other state changes. */
 private const val CHECKPOINT_INTERVAL_MS = 1500L
 private const val COMMENTS_PAGE_SIZE = 20
+
+/** Kugou cloud lists take several seconds to expose a write; keep local heart writes authoritative that long. */
+private const val FAVORITE_SYNC_SETTLE_MS = 15_000L
+private const val FAVORITE_WRITE_MEMORY_MS = 60_000L
+
+/** A local heart write that a cloud library sync must not overwrite while fresh. */
+internal data class LocalFavoriteWrite(
+    val song: Song,
+    val liked: Boolean,
+    val atMs: Long,
+    val pending: Boolean,
+)
+
+/**
+ * Cloud 「我喜欢」 rows plus the local heart writes that are still in flight,
+ * started after the sync read, or newer than the upstream propagation window.
+ */
+internal fun mergeSyncedFavorites(
+    cloudFavorites: List<Song>,
+    localWrites: Collection<LocalFavoriteWrite>,
+    syncStartedAt: Long,
+    now: Long,
+): List<Song> {
+    val merged = cloudFavorites.distinctBy { it.id }.toMutableList()
+    val guarding = localWrites.filter { write ->
+        write.pending || write.atMs >= syncStartedAt || now - write.atMs < FAVORITE_SYNC_SETTLE_MS
+    }
+    for (write in guarding.sortedByDescending { it.atMs }) {
+        if (write.liked) {
+            if (merged.none { it.id == write.song.id }) merged.add(0, write.song)
+        } else {
+            merged.removeAll { it.id == write.song.id }
+        }
+    }
+    return merged
+}
 
 /** True when a stored artist id is a positive numeric upstream id. */
 internal fun isNumericArtistId(value: String): Boolean =
@@ -5041,3 +5223,6 @@ internal fun primaryArtistName(artist: String): String = artist.trim().substring
 /** A cloud like write is single-flight per song and never starts for a blank id. */
 internal fun canStartFavoriteToggle(songId: String, pendingIds: Set<String>): Boolean =
     songId.isNotBlank() && songId !in pendingIds
+
+/** Parallel upstream add_song requests used when saving a daily batch to a cloud playlist. */
+private const val DAILY_ADD_CONCURRENCY = 4
