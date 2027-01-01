@@ -15,7 +15,7 @@
 ## 下载与安装
 
 - 最新版本请前往 [GitHub Releases](https://github.com/lunshi2022/WuKu/releases) 下载 APK。
-- 当前基线：`versionName 2.8.0` / `versionCode 11`，最低 Android 14（API 34），Debug 签名。
+- 当前基线：`versionName 2.8.0` / `versionCode 11`，最低 Android 14（API 34），Debug 签名；Release APK `wuku-2.8.0.apk` 63,221,309 bytes，SHA-256 `671cc843c5f078df1e872750073ee5e93a33d8f9105105952a1b19c39347e639`。
 - 首次安装需在系统设置中允许浏览器或文件管理器「安装未知应用」；覆盖安装需使用同一签名。
 - 应用内部包名保留 `com.cleartune.music`，用于兼容已有安装与本地数据（资料库、播放检查点、设置）的升级迁移。
 
@@ -25,11 +25,11 @@
 
 1. 读取仓库公开清单 [`update/version.json`](update/version.json)，失败时回退到 GitHub Releases API。
 2. 对比 `versionCode` / 版本号，发现新版本时展示版本说明与安装包大小。
-3. 点击「立即更新」下载公开 Release APK，显示下载进度；下载完成后校验大小与 SHA-256。
+3. 点击「立即更新」下载公开 Release APK，显示下载进度；直连 GitHub 失败时自动尝试公开镜像（`ghproxy.net` / `gh-proxy.org`），按 2 MB 分段下载并支持断点续传；完成后校验大小与 SHA-256。
 4. 点击「安装更新」调起系统安装器；首次会引导开启「安装未知应用」权限，返回后继续安装。
 5. 无 APK 资源或需要手动下载时，可前往 GitHub Releases 页面。
 
-更新检查只请求公开的 GitHub 文件与 Releases 接口，不上传账号、Cookie、播放记录或任何本地数据。
+更新检查与下载只请求公开的 GitHub 文件、Releases 接口与上述公开镜像，不上传账号、Cookie、播放记录或任何本地数据。
 
 ## 主要功能
 

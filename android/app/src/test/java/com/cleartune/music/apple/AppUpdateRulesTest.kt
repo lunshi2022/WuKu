@@ -136,6 +136,17 @@ class AppUpdateRulesTest {
     }
 
     @Test
+    fun mirrorUrlsKeepDirectFirstAndMirrorGithubOnly() {
+        val apk = "https://github.com/lunshi2022/WuKu/releases/download/v2.8.0/wuku-2.8.0.apk"
+        val urls = updateMirrorUrls(apk)
+        assertEquals(1 + WUKU_UPDATE_MIRROR_PREFIXES.size, urls.size)
+        assertEquals(apk, urls.first())
+        assertTrue(urls.drop(1).all { it.endsWith(apk) && it.startsWith("https://") })
+        val external = "https://example.com/wuku.apk"
+        assertEquals(listOf(external), updateMirrorUrls(external))
+    }
+
+    @Test
     fun sizeFormattingIsReadable() {
         assertEquals("1 KB", formatUpdateSize(512))
         assertEquals("1.0 MB", formatUpdateSize(1024L * 1024L))

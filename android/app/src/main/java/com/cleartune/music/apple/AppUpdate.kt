@@ -18,6 +18,21 @@ const val WUKU_UPDATE_RELEASES_PAGE =
 const val WUKU_UPDATE_AUTO_CHECK_INTERVAL_MS = 12L * 60L * 60L * 1000L
 private const val WUKU_UPDATE_MAX_NOTES = 12
 
+/** Public GitHub mirrors tried only when direct GitHub access fails. */
+internal val WUKU_UPDATE_MIRROR_PREFIXES = listOf(
+    "https://ghproxy.net/",
+    "https://gh-proxy.org/",
+)
+
+/** Ordered candidate URLs: direct GitHub first, then public mirror prefixes. */
+fun updateMirrorUrls(original: String): List<String> {
+    val githubHosted = original.startsWith("https://github.com/") ||
+        original.startsWith("https://api.github.com/") ||
+        original.startsWith("https://raw.githubusercontent.com/")
+    if (!githubHosted) return listOf(original)
+    return listOf(original) + WUKU_UPDATE_MIRROR_PREFIXES.map { prefix -> prefix + original }
+}
+
 /** Parsed update description from either the repository manifest or GitHub Releases. */
 data class AppUpdateInfo(
     val versionCode: Long,

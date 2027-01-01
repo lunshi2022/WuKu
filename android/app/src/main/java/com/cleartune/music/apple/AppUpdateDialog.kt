@@ -1,6 +1,7 @@
 package com.cleartune.music.apple
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,7 +41,7 @@ internal fun AppUpdateDialog(update: AppUpdateUi, vm: AppleViewModel) {
         add(
             AppleDialogActionSpec(
                 text = if (downloading) "后台下载" else "稍后",
-                onClick = vm::dismissUpdateDialog,
+                onClick = vm::skipUpdateVersion,
                 tone = AppleDialogActionTone.Cancel,
             ),
         )
@@ -175,6 +176,14 @@ internal fun AppUpdateDialog(update: AppUpdateUi, vm: AppleViewModel) {
                             message,
                             style = MochiTheme.textStyles.footnote,
                             color = colors.favorite,
+                        )
+                        CtText(
+                            "下载失败？前往 GitHub Releases 手动下载",
+                            style = MochiTheme.textStyles.footnote.copy(fontWeight = FontWeight.SemiBold),
+                            color = cs.primary,
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .clickable(onClick = vm::openUpdateReleasePage),
                         )
                     }
                 }

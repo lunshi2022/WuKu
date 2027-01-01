@@ -14,6 +14,8 @@
 
 回退顺序：本清单 → GitHub Releases API（`releases/latest`）→ 打开发布页。
 
+GitHub 直连失败时，客户端按顺序尝试公开镜像前缀 `https://ghproxy.net/` 与 `https://gh-proxy.org/`；下载按 2 MB HTTP Range 分段并支持断点续传，临时文件按 `sha256` 前缀隔离，完成后校验大小与 SHA-256。
+
 发布新版本步骤：
 
 1. 更新 `android/app/build.gradle.kts` 的 `versionCode` / `versionName` 与 `CHANGELOG.md`。

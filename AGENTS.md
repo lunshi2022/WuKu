@@ -7,8 +7,8 @@
 - **产品**：无酷 (WuKu)，开发者论世先生；非官方酷狗Android客户端；Kotlin+Compose+Media3。暖色Fluid+玻璃底栏/迷你。
 - **位置**：`E:\AI`；GitHub `lunshi2022/WuKu`；`android/` 客户端；`server/` 仅历史Node对照/vendored KuGouMusicApi，**App不依赖/不访问/不打包**；`dist/` 交付APK；`docs/` 开发文档(本地证据/截图不入库)；`tmp/` 草稿非交付。
 - **现行链路**：`Android → AppleApi → EmbeddedBackend（进程内函数调用）→ OkHttp 直连酷狗上游`，无外置网关/监听端口。模块：`:app` + `:core:model` + `:core:designsystem` + `:core:data`。
-- **身份/基线**：包名 `com.cleartune.music`（保留以兼容升级与本地数据）；versionName 2.8.0 / code 11；minSdk 34 / target 36 / compile 37.2；Compose、Media3 1.8.0、Kotlin 2.4.21。**2027-01-01 debug**：`dist/wuku-2.8.0.apk` 63,210,021 bytes，SHA-256 `bd9b18287d07f92977d151efde29f1471e15c0185a4c45a4ff90f0ba370b4377`；54套件292项全过。
-- **验证边界**：实测仅模拟器；未测真机/低端/耗电/签名/音质异常/VIP写；v6成功分支未验；应用内更新下载/安装仅单测与模拟器启动，系统安装器全流程待真机/发布后实测。
+- **身份/基线**：包名 `com.cleartune.music`（兼容升级）；versionName 2.8.0 / code 11；minSdk 34 / target 36 / compile 37.2；Compose、Media3 1.8.0、Kotlin 2.4.21。**2027-01-01 debug**：`dist/wuku-2.8.0.apk` 63,221,309 bytes，SHA-256 `671cc843c5f078df1e872750073ee5e93a33d8f9105105952a1b19c39347e639`；54套件293项全过。
+- **验证边界**：实测仅模拟器；未测真机/低端/耗电/签名/音质异常/VIP写；v6成功分支未验；更新已模拟器实测检查/镜像下载/校验/授权/安装器；真机/ROM待验。
 
 ## 2. 不可退让的原则
 
@@ -31,7 +31,7 @@
 - **动效/歌词（MeloX式）**：已核验URL仅内存;PlayerScreenNext+LyricsStage+MeloXPlayerStyle+PlayerMorph。暂停0.74↔播放1.0弹簧,三行逐词点亮;沉浸页72dp缩略头、邻行渐隐模糊、5s退控件唤回、2.5s回中。浏览去模糊/上下缘渐隐/拉丁词内插/拖进度预览;播放页背景同首页FluidBackdrop(深色封面取色),控制台透明无遮罩/底板,歌名纯白、迷你条墨色(`playerHeroTitleWhiteFraction`),迷你胶囊同自写Backdrop玻璃且艺人加深;浮层=MochiPopoverBox;对齐/字重生效、动效逐字/整行(`lyric_style`);官方译文见`docs/lyrics-translation-2026-12-27.md`;15/30/60分/播完当前曲、单键轮换见`docs/queue-mode-menu-2026-12-26.md`;控制台/传输/音量裸白(仅选中页键白盘)。**歌词页切换**：竖屏点封面/三行进、头/Back回;宽屏三行、播放无操作5s自动瀑布、点按回三行;底部仅评论/队列/定时;隐藏态首点只唤回,`.pointerInput(song.id)`防旧委托;见`docs/player-lyrics-*.md`;横屏5s沉浸(见`docs/landscape-player-polish-2026-12-27.md`),真机/大屏未验。
 - **设置/共享组件**：依赖Mochi 0.7.0+mochi-icons(`MochiBridge.kt`暖色适配,根包`MochiTheme`);歌曲「⋯」唯一`SongMenuButton`(深玻璃)。设置实底`MochiTitleBar`,仅资料库齿轮=设置;AppleDialog→MochiDialog。详情hero仅返回栏/无随机,主胶囊按范围播音(全部/当前列表),次胶囊收藏/只读已收藏。按钮`GlassButtons.kt`;页面壳`CtPageScaffolds.kt`:washTop+`mochiScrollEdgeBlur` 8dp Frosted+hairline;四栏大标题内联滚动,详情/收藏/榜紧凑,设置/我的/搜索=MochiTitleBar。`MochiBridge`色阶单调+`MochiSegmented`默认白thumb;VIP徽标`CtVipStatusChip`(自绘皇冠/金渐变,紧随昵称);列表/卡/行/状态Chip/图标=MochiList*,刷新=脚手架`onRefresh`,开关/分段/页签/Toast/搜索/芯片/复选/滑动行/滑杆/空态骨架/返回=Mochi件(播放页深色`LocalAppleColors`+`MochiTheme`);播放/传输/页键/音量=MochiIconButton,播放暂停/红心=MochiMorphIcon(`CtHeartIcon`),加载=MochiActivityIndicator,符号=MochiSymbolEffect,变换=MochiBlur*,长列表`.mochiScrollIndicator`。自写:高潮进度轨/Fluid/封面/迷你条收起态/业务卡/评论。
 - **播放能力**：裸白播放键收缩换字回弹;音量无滑块胶囊轨直滑回读`STREAM_MUSIC`,固定路由禁用。进度行唯一档位,实际/默认/切换中分开;`switchCurrentQuality`预检、原位替换、失败或降档不改默认。评论: 热门(`topliked`)/最新(`newest`)真排序+每查询缓存、行重构/骨架屏、播页真数角标(§5),见`docs/comments-*.md`;浮层隐藏根hero,设置实色。**高潮**：官方`/v1/audio_climax/audio`按hash取start/end(同曲异hash回退);进度轨仅画start标记,点/拖轨道在start±3s磁吸到官方start;无数据不画不伪造。见`docs/player-climax-and-lyrics-2026-12-26.md`。
-- **应用内更新(2.8.0)**：`AppUpdate.kt`/`AppUpdater.kt`/`AppUpdateDialog.kt`；`vm.update`独立StateFlow，关于页「检查更新」+启动自动检查(12h)；清单`update/version.json`→GitHub Releases API→发布页；下载到`cacheDir/updates`并校验size/SHA-256，FileProvider调系统安装器需`REQUEST_INSTALL_PACKAGES`；仓库`lunshi2022/WuKu`，详见`docs/app-update-2027-01-01.md`。
+- **应用内更新(2.8.0)**：`AppUpdate.kt`/`AppUpdater.kt`/`AppUpdateDialog.kt`；`vm.update`独立StateFlow，关于页「检查更新」+启动自动检查(12h)；清单`update/version.json`→GitHub Releases API→发布页；直连失败回退公开镜像；下载到`cacheDir/updates`分段续传并校验size/SHA-256，FileProvider调系统安装器需`REQUEST_INSTALL_PACKAGES`；仓库`lunshi2022/WuKu`，详见`docs/app-update-2027-01-01.md`。
 
 - `KugouCrypto.kt`：MD5、Android/Web/Register参数签名、`paramsKey/signKey/trackerKey`、虚拟设备MID(MD5→十进制)、随机标识/Base64、RSA、KRC Base64→跳4字节→循环XOR→zlib。**标准profile=appid 1005/clientver 20489/标准Android盐;md3Music/cpplayer用概念版3116/11440/不同盐,不可混用。** `SecureRandom`。
 - `KugouTransport.kt`：OkHttp 直连实现，默认 dfid/mid/uuid/appid/clientver/clienttime、登录 token/userid；按 `encryptKey` 加 key、排序签名、GET query/POST JSON、设备头与显式 x-router/kg-tid/UA、Set-Cookie 合并；**无 CookieJar/端口/请求 URL 日志**。`assertOk` 拒绝空体/status=0/error_code≠0；取流读原始错误分类例外。`notSign:true` 是 vendor 拼错键，实查 `options.notSignature`；`clearDefaultParams=true` 仍须 Android 签名。
@@ -62,7 +62,7 @@ $adb='D:\android-toolchain\sdk\platform-tools\adb.exe'
 ## 5. 当前验证与维护备忘 v280
 
 - **设置/均衡器**：同时播放、常亮、淡入淡出、音质角标、氛围、封面缓存统计+清除、十段EQ(`PlaybackEqualizer`,prefs `equalizer_*`)；歌词官方翻译仅KRC type=1、歌词偏移±1s；评论只读(P0真排序/P1图·属地·热词)；通知栏两枚按钮；P1队列编辑/最近播放撤销/详情多选。分别见`docs/equalizer-*`、`lyrics-translation-*`、`comments-*`、`notification-*`、`p1-local-enhancements-*`。
-- **更名/更新(2027-01-01)**：应用与文档更名「无酷」，开发者论世先生；2.8.0新增应用内检查更新/下载/安装(清单`update/version.json`，只读公开GitHub文件/Releases)；`docs/evidence`、`docs/screenshots`仅本地不入库。见`docs/app-update-2027-01-01.md`。
+- **更名/更新(2027-01-01)**：应用与文档更名「无酷」，开发者论世先生；2.8.0新增应用内检查更新/下载/安装(清单`update/version.json`，直连失败走公开镜像)；`docs/evidence`、`docs/screenshots`仅本地不入库。见`docs/app-update-2027-01-01.md`。
 - **待做**：v6/MakcRe差异脱敏回归、真登录最终包写/续期、更新下载安装真机实测、实体机/低端/平板/耗电、发布签名；不恢复动态封面抓取/手机号登录/夜幕主页重做。
 
 ## 6. 用户分享的参考项目

@@ -416,8 +416,17 @@ class AppleViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissUpdateDialog() {
+        _update.update { it.copy(dialogVisible = false) }
+    }
+
+    /** 「稍后 / 后台下载」显式跳过当前版本，不再自动弹出提示。 */
+    fun skipUpdateVersion() {
         _update.value.info?.let { updatePreferences.skippedVersionName = it.versionName }
         _update.update { it.copy(dialogVisible = false) }
+    }
+
+    fun openUpdateReleasePage() {
+        _update.value.info?.let { AppUpdateInstaller.openUrl(getApplication(), it.releasePageUrl) }
     }
 
     /** Starts the download, or opens the release page when there is no APK asset. */
